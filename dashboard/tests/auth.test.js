@@ -17,6 +17,8 @@
 const { describe, it, beforeEach } = require('node:test');
 const assert = require('node:assert/strict');
 const crypto = require('node:crypto');
+const fs = require('node:fs');
+const path = require('node:path');
 
 const auth = require('../src/auth');
 
@@ -385,5 +387,28 @@ describe('7. Gestão de Sessão e Cookies de Segurança', () => {
     assert.match(joined, /Max-Age=0/);
     assert.match(joined, /sid=/);
     assert.match(joined, /__Host-sid=/);
+  });
+});
+
+describe('8. Fail-fast de Chaves LGPD no Cadastro (server.js)', () => {
+  const src = fs.readFileSync(path.join(__dirname, '..', 'src', 'server.js'), 'utf8');
+
+  it('register envolve auth.hashCpf/encryptCpf em try/catch que responde 503', () => {
+    const i = src.indexOf("app.post('/api/v1/auth/register'");
+    assert.ok(i > 0, 'rota POST /api/v1/auth/register deve existir');
+
+    const k = src.indexOf('auth.hashCpf(', i);
+    assert.ok(k > i, 'register deve gerar o blind index do CPF');
+    assert.match(src.slice(i, k), /try\s*\{/, 'hashCpf deve estar dentro de um try aberto antes dela');
+
+    const j = src.indexOf('auth.encryptCpf(', k);
+    assert.ok(j > k, 'register deve cifrar o CPF');
+
+    const depois = src.slice(j, j + 700);
+    assert.match(
+      depois,
+      /\}\s*catch\s*\([^)]*\)\s*\{[\s\S]*?status\(503\)[\s\S]*?Contate o administrador\./,
+      'catch deve fechar as chamadas de criptografia e responder 503 com mensagem segura'
+    );
   });
 });

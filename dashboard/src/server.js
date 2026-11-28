@@ -620,8 +620,18 @@ app.post('/api/v1/auth/register', async (req, res) => {
     }
   }
 
-  const cpfHash = auth.hashCpf(cleanCpf);
-  const cpfCifrado = auth.encryptCpf(cleanCpf);
+  let cpfHash;
+  let cpfCifrado;
+  try {
+    cpfHash = auth.hashCpf(cleanCpf);
+    cpfCifrado = auth.encryptCpf(cleanCpf);
+  } catch (err) {
+    console.error('[auth] Chaves LGPD ausentes no cadastro:', err.message);
+    logger.writeLog('error', 'auth', 'Cadastro recusado: chaves de criptografia LGPD não configuradas', {
+      ip: logger.maskIp(ip)
+    }).catch(() => {});
+    return res.status(503).json({ success: false, error: 'Chaves de criptografia LGPD não configuradas. Contate o administrador.' });
+  }
   let passwordHash;
   try {
     passwordHash = await auth.hashPassword(cleanPass);
