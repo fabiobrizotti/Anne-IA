@@ -173,11 +173,12 @@ docker compose start n8n
 ## 3. Gestão e Sincronização de Ambiente (.env)
 A infraestrutura utiliza o `.env.example` como fonte única da verdade estrutural (schema).
 
-- **Sincronizar variáveis e gerar senhas**: Execute `./scripts/sync-env.sh` (ou `./scripts/generate-passwords.sh`). Ele insere novas variáveis adicionadas ao `.env.example`, preserva todos os valores e senhas locais já configurados, cria backup atômico (`.env.bak`) e gera senhas Base62 (32 caracteres alfanuméricos) para credenciais vazias.
+- **Sincronizar variáveis e gerar senhas**: Execute `./scripts/sync-env.sh` (ou `./scripts/generate-passwords.sh`). Ele insere novas variáveis adicionadas ao `.env.example`, preserva todos os valores e senhas locais já configurados, cria backup em `backups/env.bak.<timestamp>` apenas quando há divergência entre `.env` e `.env.example` (sem divergência, não cria backup) e gera senhas Base62 (32 caracteres alfanuméricos) para credenciais vazias.
 - **Auditoria de divergências (Diff)**: Execute `./scripts/sync-env.sh --diff` para visualizar chaves ausentes, chaves órfãs e valores customizados localmente vs defaults do `.env.example` (com máscara automática em credenciais).
 - **Automação pós-`git pull`**: Execute `git config core.hooksPath .githooks` uma única vez. Sempre que um `git pull` trouxer alterações no `.env.example`, o `.env` local será sincronizado automaticamente.
 - **Hooks de commit/checkout (grafo de código)**: os hooks `post-commit`, `post-checkout`, `post-merge` e `post-rewrite` em `.githooks/` reconstróem o grafo do `graphify-out/` em segundo plano após mudanças de código. O `.gitattributes` registra o merge driver `merge=graphify` para `graphify-out/graph.json`. O diretório é gerado e permanece fora do Git; use `GRAPHIFY_SKIP_HOOK=1` para suprimir o rebuild quando necessário.
 - **Ordem das variáveis**: o parser dotenv do Compose resolve `${VARIAVEL}` na ordem em que as linhas aparecem no `.env`. Variáveis referenciadas por outras (ex.: `TAILSCALE_HOSTNAME`, usada por `N8N_EDITOR_BASE_URL` e `N8N_WEBHOOK_URL`) devem ser definidas **antes** das primeiras referências — caso contrário o Compose emite `The "VARIAVEL" variable is not set. Defaulting to a blank string.` mesmo com a chave preenchida corretamente no arquivo.
+- **Bind do Nginx**: a variável `NGINX_HOST_BIND` usa o fallback local — `NGINX_HOST_BIND=${TAILSCALE_IP:-127.0.0.1}` — evitando bind inválido quando a tailnet não está ativa.
 
 ### Variáveis Críticas de Autenticação:
 - `RABBITMQ_DEFAULT_PASS`: Senha admin do RabbitMQ (sincronizada em `CHAVE_RABBITMQ_DEFAULT_PASS`).
@@ -194,6 +195,8 @@ A infraestrutura utiliza o `.env.example` como fonte única da verdade estrutura
 - `DASHBOARD_PASSWORD`: Senha do painel administrativo de instâncias (usuário: `admin`).
 - `GITHUB_TOKEN`: Formato `ghp_...` ou token pessoal para clonar os workflows no n8n-import.
 - `N8N_INSTANCE_OWNER_EMAIL`: E-mail do owner da instância n8n.
+- `N8N_INSTANCE_OWNER_MANAGED_BY_ENV`: `false` no `.env.example` — provisionamento automático do owner desativado (owner gerenciado manualmente via UI/API).
+- `N8N_INSTANCE_OWNER_PASSWORD_HASH`: vazio no `.env.example`; preenchido pelo `scripts/generate-passwords.sh` quando necessário.
 - `PGBOUNCER_PASSWORD`: Senha do usuário de aplicação do PgBouncer (sincronizada em `CHAVE_PGBOUNCER_PASSWORD`).
 - `PGBOUNCER_ADMIN_PASSWORD`: Senha do usuário admin do PgBouncer (sincronizada em `CHAVE_PGBOUNCER_ADMIN_PASSWORD`).
 

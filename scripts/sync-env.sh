@@ -8,7 +8,7 @@
 # 3. Preserva variáveis locais órfãs (definidas apenas no .env).
 # 4. Exibe relatório semântico de diferenças (valores divergentes, chaves novas, órfãs).
 # 5. Máscara de segurança para credenciais e chaves criptográficas no diff.
-# 6. Escrita atômica com backup automático (.env.bak) e permissão chmod 600.
+# 6. Escrita atômica com backup automático (`backups/env.bak.<timestamp>`) e permissão chmod 600.
 # 7. Dispara provisionamento de senhas Base62 para variáveis vazias.
 #
 # Uso:
@@ -215,13 +215,6 @@ fi
 # ------------------------------------------------------------------------------
 # RECONCILIAÇÃO E ESCRITA ATÔMICA
 # ------------------------------------------------------------------------------
-# Cria backup com segurança
-if [[ -f "${ENV_FILE}" ]]; then
-  cp -p "${ENV_FILE}" "${ENV_FILE}.bak"
-  chmod 600 "${ENV_FILE}.bak"
-  echo "[backup] Cópia de segurança criada em: ${ENV_FILE}.bak"
-fi
-
 TMP_FILE=$(mktemp "${ENV_FILE}.tmp.XXXXXX")
 chmod 600 "${TMP_FILE}"
 
@@ -268,6 +261,22 @@ if [[ ${#ORPHAN_KEYS[@]} -gt 0 ]]; then
       echo "${key}=${ENV_VARS[${key}]}"
     done
   } >> "${TMP_FILE}"
+fi
+
+# ------------------------------------------------------------------------------
+# BACKUP (apenas quando houver divergência entre o .env e o .env.example)
+# ------------------------------------------------------------------------------
+if [[ -f "${ENV_FILE}" ]]; then
+  if cmp -s "${TMP_FILE}" "${ENV_FILE}"; then
+    echo "[backup] Nenhuma divergência entre .env e .env.example. Backup omitido."
+  else
+    BACKUP_FILE="${PROJECT_ROOT}/backups/env.bak.$(date '+%Y%m%d-%H%M%S')"
+    mkdir -p "${PROJECT_ROOT}/backups"
+    chmod 700 "${PROJECT_ROOT}/backups"
+    cp -p "${ENV_FILE}" "${BACKUP_FILE}"
+    chmod 600 "${BACKUP_FILE}"
+    echo "[backup] Cópia de segurança criada em: ${BACKUP_FILE}"
+  fi
 fi
 
 # Substituição atômica no filesystem
