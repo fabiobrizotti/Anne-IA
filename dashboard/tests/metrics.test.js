@@ -19,10 +19,7 @@ const {
 const { isAdmin, requireAdmin } = require('../src/guards');
 
 const CAMINHOS = [
-  '/host-cgroup/memory.current',
-  '/host-cgroup/memory.max',
   '/host-cgroup/cpu.stat',
-  '/host-cgroup/cpu.max',
   '/host-cgroup/cpuset.cpus.effective',
   '/proc/meminfo'
 ];
@@ -60,20 +57,24 @@ test('(b) parsearCpusEffective conta intervalos e números isolados', () => {
   }
 });
 
-test('(c) parsearMemoria converte 2 GiB / 8 GiB em 25%', () => {
-  assert.deepEqual(parsearMemoria('2147483648', '8589934592', MEMINFO), {
+test('(c) parsearMemoria usa MemTotal - MemAvailable do /proc/meminfo', () => {
+  assert.deepEqual(parsearMemoria(MEMINFO), {
     usada_bytes: 2147483648,
     total_bytes: 8589934592,
     percentual: 25
   });
+  assert.equal(parsearMemoria('MemTotal: 1000 kB\nMemAvailable: 1000 kB\n').percentual, 0);
 });
 
-test('(d) memory.max = max cai para MemTotal do /proc/meminfo', () => {
-  assert.deepEqual(parsearMemoria('2147483648', 'max\n', MEMINFO), {
-    usada_bytes: 2147483648,
-    total_bytes: 8589934592,
-    percentual: 25
-  });
+test('(d) parsearMemoria devolve NaN quando MemAvailable falta ou excede MemTotal', () => {
+  for (const texto of [
+    'MemTotal: 1000 kB\n',
+    'MemTotal: 1000 kB\nMemAvailable: 2000 kB\n',
+    'MemTotal: x kB\nMemAvailable: 250 kB\n'
+  ]) {
+    const resultado = parsearMemoria(texto);
+    for (const valor of Object.values(resultado)) assert.ok(Number.isNaN(valor), `entrada: ${texto.trim()}`);
+  }
 });
 
 test('(e) parsearDisco usa blocks*bsize como total e bavail no percentual', () => {
@@ -117,9 +118,6 @@ test('(g) coletarMetricas com leituras injetadas devolve cgroup-v2-host', async 
         leiturasCpu += 1;
         return `usage_usec ${leiturasCpu === 1 ? 1000000 : 1500000}\nuser_usec 1\nsystem_usec 2\n`;
       }
-      if (caminho === '/host-cgroup/memory.current') return '2147483648\n';
-      if (caminho === '/host-cgroup/memory.max') return '8589934592\n';
-      if (caminho === '/host-cgroup/cpu.max') return '400000 100000\n';
       if (caminho === '/host-cgroup/cpuset.cpus.effective') return '0-3\n';
       if (caminho === '/proc/meminfo') return MEMINFO;
       throw new Error(`caminho inesperado: ${caminho}`);
@@ -144,7 +142,25 @@ test('(g) coletarMetricas com leituras injetadas devolve cgroup-v2-host', async 
   for (const caminho of CAMINHOS) {
     assert.ok(caminhosLidos.includes(caminho), `deve ler ${caminho}`);
   }
+  for (const removido of [
+    '/host-cgroup/memory.current',
+    '/host-cgroup/memory.max',
+    '/host-cgroup/cpu.max'
+  ]) {
+    assert.equal(caminhosLidos.includes(removido), false, `nao deve ler ${removido}`);
+  }
   assert.equal(caminhosLidos.some((caminho) => caminho.includes('docker.sock')), false);
+
+  const invalidas = await coletarMetricas({
+    ...leituras,
+    lerArquivo: async (caminho) => (
+      caminho === '/proc/meminfo'
+        ? 'MemTotal: 1000 kB\nMemAvailable: 2000 kB\n'
+        : leituras.lerArquivo(caminho)
+    )
+  });
+  assert.equal(invalidas.fonte, 'indisponivel');
+  assert.equal(invalidas.motivo, 'dados_invalidos');
   assert.deepEqual(intervalos, [1000]);
 });
 
@@ -172,9 +188,6 @@ test('(i) coletarMetricas com statfs falhando devolve motivo curto sem stack', a
   const metricas = await coletarMetricas({
     lerArquivo: async (caminho) => {
       if (caminho === '/host-cgroup/cpu.stat') return 'usage_usec 1000000\n';
-      if (caminho === '/host-cgroup/memory.current') return '2147483648\n';
-      if (caminho === '/host-cgroup/memory.max') return '8589934592\n';
-      if (caminho === '/host-cgroup/cpu.max') return '400000 100000\n';
       if (caminho === '/host-cgroup/cpuset.cpus.effective') return '0-3\n';
       if (caminho === '/proc/meminfo') return MEMINFO;
       throw new Error('caminho inesperado');

@@ -7,10 +7,7 @@
 const fs = require('node:fs/promises');
 
 const CAMINHOS = Object.freeze({
-  memoriaAtual: '/host-cgroup/memory.current',
-  memoriaMax: '/host-cgroup/memory.max',
   cpuStat: '/host-cgroup/cpu.stat',
-  cpuMax: '/host-cgroup/cpu.max',
   cpusEffective: '/host-cgroup/cpuset.cpus.effective',
   meminfo: '/proc/meminfo'
 });
@@ -70,21 +67,21 @@ function parsearCpusEffective(texto) {
   return total;
 }
 
-function parsearMemoria(atualTxt, maxTxt, meminfoTxt) {
-  const usada_bytes = numero(atualTxt);
-  const maxLimpo = String(maxTxt ?? '').trim();
-  let total_bytes;
+function parsearMemoria(meminfoTxt) {
+  const linhas = String(meminfoTxt ?? '')
+    .split(/\r?\n/)
+    .map((parte) => parte.trim());
+  const total = linhas.find((parte) => /^MemTotal:\s*\d+\s*kB/.test(parte));
+  const disponivel = linhas.find((parte) => /^MemAvailable:\s*\d+\s*kB/.test(parte));
+  const totalKb = total ? numero(total.match(/^MemTotal:\s*(\d+)\s*kB/)[1]) : NaN;
+  const disponivelKb = disponivel ? numero(disponivel.match(/^MemAvailable:\s*(\d+)\s*kB/)[1]) : NaN;
 
-  if (maxLimpo === 'max') {
-    const linha = String(meminfoTxt ?? '')
-      .split(/\r?\n/)
-      .find((parte) => /^MemTotal:\s*\d+\s*kB/.test(parte.trim()));
-    const kB = linha ? numero(linha.trim().match(/^MemTotal:\s*(\d+)\s*kB/)[1]) : NaN;
-    total_bytes = kB * 1024;
-  } else {
-    total_bytes = numero(maxLimpo);
+  if (!Number.isFinite(totalKb) || !Number.isFinite(disponivelKb) || totalKb <= 0 || disponivelKb > totalKb) {
+    return { usada_bytes: NaN, total_bytes: NaN, percentual: NaN };
   }
 
+  const total_bytes = totalKb * 1024;
+  const usada_bytes = (totalKb - disponivelKb) * 1024;
   return {
     usada_bytes,
     total_bytes,
@@ -148,10 +145,7 @@ async function coletarMetricas(opcoes = {}) {
   let textos;
   try {
     textos = await Promise.all([
-      lerArquivo(CAMINHOS.memoriaAtual),
-      lerArquivo(CAMINHOS.memoriaMax),
       lerArquivo(CAMINHOS.cpuStat),
-      lerArquivo(CAMINHOS.cpuMax),
       lerArquivo(CAMINHOS.cpusEffective),
       lerArquivo(CAMINHOS.meminfo)
     ]);
@@ -160,8 +154,8 @@ async function coletarMetricas(opcoes = {}) {
   }
 
   try {
-    const nucleos = parsearCpusEffective(textos[4]);
-    const memoria = parsearMemoria(textos[0], textos[1], textos[5]);
+    const nucleos = parsearCpusEffective(textos[1]);
+    const memoria = parsearMemoria(textos[2]);
     if (!Number.isFinite(nucleos) || nucleos <= 0 || !validarBloco(memoria)) {
       return indisponivel('dados_invalidos');
     }
@@ -169,7 +163,7 @@ async function coletarMetricas(opcoes = {}) {
     await esperar(intervaloMs);
     const depoisTxt = await lerArquivo(CAMINHOS.cpuStat);
     const percentualCpu = calcularPercentualCpu(
-      parsearCpuStat(textos[2]),
+      parsearCpuStat(textos[0]),
       parsearCpuStat(depoisTxt),
       intervaloMs,
       nucleos

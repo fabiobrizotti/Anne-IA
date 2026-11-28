@@ -498,7 +498,7 @@ Endpoint **admin-only** (middleware `requireAdmin`): operador, visualizador, rol
 | `HOST_CGROUP_PATH` | `/sys/fs/cgroup` | origem do bind `${HOST_CGROUP_PATH}:/host-cgroup:ro` no serviço `dashboard` |
 | `METRICS_DISK_PATH` | `/` | alvo do `statfs` dentro do container |
 
-Leituras: `/host-cgroup/memory.current`, `memory.max`, `cpu.stat` (duas vezes, com intervalo de 1s), `cpu.max`, `cpuset.cpus.effective`, `/proc/meminfo` e `statfs(METRICS_DISK_PATH)`.
+Leituras por coleta: `/host-cgroup/cpu.stat` (duas vezes, com intervalo de 1s), `/host-cgroup/cpuset.cpus.effective`, `/proc/meminfo` (`MemTotal - MemAvailable`) e `statfs(METRICS_DISK_PATH)`. O root do cgroup v2 não expõe `memory.current`, `memory.max` nem `cpu.max`; CPU vem do cgroup do host e RAM do `/proc/meminfo` do host. Nenhum arquivo é lido em background: a coleta ocorre só sob demanda, no máximo a cada 5 segundos por processo.
 
 Resposta `200` com `Cache-Control: no-store`:
 
