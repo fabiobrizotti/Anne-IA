@@ -266,10 +266,10 @@ test('sidebar markup > preserves page-tab contract', () => {
   assert.doesNotMatch(html, /class="page-nav"/);
   const tabs = [...html.matchAll(/data-page-tab="([^"]+)"/g)].map((m) => m[1]);
   assert.deepEqual(tabs, [
-    'tab-instancias', 'tab-financeiro', 'tab-ia', 'tab-logs', 'tab-usuarios',
+    'tab-instancias', 'tab-financeiro', 'tab-ia', 'tab-logs', 'tab-desempenho', 'tab-usuarios',
   ]);
   assert.match(html, /id="tab-usuarios-btn"[^>]*style="display: none;"/);
-  for (const id of ['tab-instancias', 'tab-financeiro', 'tab-ia', 'tab-logs', 'tab-usuarios']) {
+  for (const id of ['tab-instancias', 'tab-financeiro', 'tab-ia', 'tab-logs', 'tab-desempenho', 'tab-usuarios']) {
     assert.match(html, new RegExp(`id="${id}" class="page-content`));
   }
   for (const id of ['last-sync-time', 'user-badge', 'current-user-name', 'current-user-role', 'btn-theme-toggle', 'btn-refresh', 'btn-new-instance', 'btn-logout']) {
