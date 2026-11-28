@@ -259,7 +259,7 @@ document.addEventListener('DOMContentLoaded', () => {
         const data = await res.json().catch(() => ({}));
 
         if (!res.ok || !data.success) {
-          showAlert(data.error || 'Credenciais inválidas. Tente novamente.');
+          showAlert(data.error || 'E-mail/código ou senha incorretos.');
           setButtonLoading(btnLoginSubmit, false);
           return;
         }
@@ -350,7 +350,7 @@ document.addEventListener('DOMContentLoaded', () => {
         const data = await res.json().catch(() => ({}));
 
         if (!res.ok || !data.success) {
-          showAlert(data.error || 'Falha ao registrar novo usuário.');
+          showAlert(data.error || 'Não foi possível criar a conta.');
           setButtonLoading(btnRegSubmit, false);
           return;
         }

@@ -825,10 +825,10 @@
         atualizarValidade();
         showToast('Código de pareamento gerado!');
       } else {
-        throw new Error(res.error || 'Código não retornado a tempo pelo WhatsApp. Clique em "Reiniciar" e tente novamente.');
+        throw new Error(res.error || 'O WhatsApp não retornou o código a tempo. Clique em "Reiniciar" e tente novamente.');
       }
     } catch (err) {
-      showToast(`Falha ao gerar código: ${err.message}`, 'error');
+      showToast(`Não foi possível gerar o código: ${err.message}`, 'error');
     } finally {
       if (!pairingTimer) encerrarValidadePairing();
     }

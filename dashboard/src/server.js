@@ -692,7 +692,7 @@ app.post('/api/v1/auth/register', async (req, res) => {
       });
       return res.status(400).json({
         success: false,
-        error: 'Não foi possível concluir o cadastro com os dados informados. Verifique as informações ou acesse sua conta.'
+        error: 'Não foi possível concluir o cadastro com os dados informados. Confira as informações ou acesse sua conta.'
       });
     }
 
