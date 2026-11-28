@@ -160,23 +160,19 @@ function validatePassword(password) {
 // -----------------------------------------------------------------------------
 
 function getCryptoKey() {
-  if (process.env.CPF_ENC_KEY) {
-    const raw = Buffer.from(process.env.CPF_ENC_KEY, 'base64');
-    if (raw.length === 32) return raw;
+  const raw = Buffer.from(String(process.env.CPF_ENC_KEY || ''), 'base64');
+  if (raw.length !== 32) {
+    throw new Error('Chave de criptografia inválida: defina CPF_ENC_KEY dedicada em base64 com exatamente 32 bytes.');
   }
-  const master = process.env.AUTH_SECRET_KEY ||
-    process.env.DASHBOARD_PASSWORD ||
-    'anne-ia-production-auth-salt-key-2026';
-  return crypto.createHash('sha256').update(master).digest();
+  return raw;
 }
 
 function getHmacKey() {
-  if (process.env.CPF_HMAC_KEY) {
-    const raw = Buffer.from(process.env.CPF_HMAC_KEY, 'base64');
-    if (raw.length === 32) return raw;
+  const raw = Buffer.from(String(process.env.CPF_HMAC_KEY || ''), 'base64');
+  if (raw.length !== 32) {
+    throw new Error('Chave HMAC inválida: defina CPF_HMAC_KEY dedicada em base64 com exatamente 32 bytes.');
   }
-  const cryptoKey = getCryptoKey();
-  return crypto.createHash('sha256').update(Buffer.concat([cryptoKey, Buffer.from(':hmac-v1')])).digest();
+  return raw;
 }
 
 function hashCpf(cpfDigits, key = getHmacKey()) {
