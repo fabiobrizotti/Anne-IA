@@ -306,6 +306,13 @@ body {
   border-color: var(--danger-border);
 }
 
+#btn-request-pairing:disabled {
+  cursor: not-allowed;
+  background-color: var(--bg-subtle);
+  border-color: var(--border);
+  color: var(--text-muted);
+}
+
 .btn-sm {
   padding: 4px 8px;
   font-size: 12px;
@@ -1160,6 +1167,14 @@ body {
   font-weight: 700;
   letter-spacing: 2px;
   color: var(--text-main);
+}
+
+.pairing-expiry {
+  display: block;
+  margin-top: 10px;
+  font-size: 11px;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
 }
 
 .pairing-steps {
@@ -2058,6 +2073,13 @@ input:checked + .slider:before {
   .form-row-grid {
     grid-template-columns: 1fr;
     gap: 0;
+  }
+
+  .pairing-input-row {
+    flex-wrap: wrap;
+  }
+  .pairing-input-row .input {
+    flex-basis: 100%;
   }
 }
 

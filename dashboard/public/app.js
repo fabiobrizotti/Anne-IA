@@ -8,6 +8,8 @@
   let currentSettingsInstanceId = null;
   let currentFichaInstanceId = null;
   let pollStatusTimer = null;
+  let pairingTimer = null;
+  let pairingExpiresAt = '';
   let currentFinancePeriod = 'mes_atual';
   let financeData = null;
   let financeDailyTableView = false;
@@ -75,6 +77,7 @@
     btnReconnectRestart: document.getElementById('btn-reconnect-restart'),
     pairingResultBox: document.getElementById('pairing-result-box'),
     pairingCodeDisplay: document.getElementById('pairing-code-display'),
+    pairingExpiry: document.getElementById('pairing-expiry'),
     btnCopyPairing: document.getElementById('btn-copy-pairing'),
     qrcodeContainer: document.getElementById('qrcode-container'),
     btnRefreshQrcode: document.getElementById('btn-refresh-qrcode'),
@@ -706,10 +709,23 @@
   // CONEXÃO WHATSAPP (PAIRING CODE & QR CODE)
   // ---------------------------------------------------------------------------
 
+  function encerrarValidadePairing() {
+    if (pairingTimer) {
+      clearInterval(pairingTimer);
+      pairingTimer = null;
+    }
+    pairingExpiresAt = '';
+    elements.pairingExpiry.textContent = '';
+    elements.btnRequestPairing.disabled = false;
+    elements.btnRequestPairing.textContent = 'Gerar Código';
+    elements.pairingResultBox.classList.add('hidden');
+  }
+
   function openConnectModal(instanceId, phoneOverride) {
     const inst = instances.find(i => i.id === instanceId);
     currentConnectInstanceId = instanceId;
 
+    encerrarValidadePairing();
     elements.connectSubtitle.textContent = inst ? `${inst.nome} (${inst.id})` : instanceId;
     const phoneToUse = phoneOverride !== undefined ? phoneOverride : (inst && inst.telefone ? inst.telefone : '');
     elements.pairingNumber.value = phoneToUse ? phoneToUse.replace(/\D/g, '') : '';
@@ -767,8 +783,28 @@
     try {
       const res = await api(`/api/v1/instances/${encodeURIComponent(currentConnectInstanceId)}/connect?number=${cleanNumber}`);
       if (res.data?.pairingCode) {
+        if (pairingTimer) clearInterval(pairingTimer);
+        pairingExpiresAt = res.data.expiresAt || '';
+        const horaExpiracao = Number.isFinite(Number(pairingExpiresAt))
+          ? new Date(Number(pairingExpiresAt)).toLocaleTimeString('pt-BR')
+          : '';
+        let restanteMs = Math.max(0, Number(res.data.validade_ms) || 0);
+        const atualizarValidade = () => {
+          const segundos = Math.ceil(restanteMs / 1000);
+          const texto = `Código válido por ${segundos}s`;
+          elements.btnRequestPairing.textContent = texto;
+          elements.pairingExpiry.textContent = horaExpiracao ? `${texto} (até ${horaExpiracao})` : texto;
+          if (restanteMs <= 0) {
+            encerrarValidadePairing();
+            return;
+          }
+          restanteMs -= 1000;
+        };
+
         elements.pairingCodeDisplay.textContent = res.data.pairingCode;
         elements.pairingResultBox.classList.remove('hidden');
+        if (restanteMs > 0) pairingTimer = setInterval(atualizarValidade, 1000);
+        atualizarValidade();
         showToast('Código de pareamento gerado!');
       } else {
         throw new Error(res.error || 'Código não retornado a tempo pelo WhatsApp. Clique em "Reiniciar" e tente novamente.');
@@ -776,8 +812,7 @@
     } catch (err) {
       showToast(`Falha ao gerar código: ${err.message}`, 'error');
     } finally {
-      elements.btnRequestPairing.disabled = false;
-      elements.btnRequestPairing.textContent = 'Gerar Código';
+      if (!pairingTimer) encerrarValidadePairing();
     }
   });
 
@@ -786,6 +821,7 @@
     elements.btnReconnectRestart.addEventListener('click', async () => {
       if (!currentConnectInstanceId) return;
 
+      encerrarValidadePairing();
       elements.btnReconnectRestart.disabled = true;
       elements.btnReconnectRestart.textContent = 'Reiniciando...';
       elements.pairingResultBox.classList.add('hidden');
@@ -875,6 +911,7 @@
         updateConnectionStatus(res.state);
 
         if (res.state === 'open') {
+          encerrarValidadePairing();
           showToast('WhatsApp conectado com sucesso!');
           stopStatusPolling();
           await loadInstances();
