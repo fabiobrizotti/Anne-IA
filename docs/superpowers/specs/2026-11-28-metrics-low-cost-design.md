@@ -44,7 +44,7 @@ Escolha: leitura mínima. O `cpu.max` é lido hoje mas nunca usado no cálculo; 
 
 - `CAMINHOS` em `dashboard/src/metrics.js` passa a ter apenas: `cpuStat`, `cpusEffective`, `meminfo`. Remover `memoriaAtual`, `memoriaMax`, `cpuMax`.
 - `parsearMemoria` passa a receber só o texto de `/proc/meminfo`: `total_bytes = MemTotal × 1024`, `usada_bytes = (MemTotal - MemAvailable) × 1024`, percentual limitado a 0–100.
-- Se `MemAvailable` estiver ausente, for inválido ou maior que `MemTotal`, retornar `dados_invalidos` — sem `NaN`, sem exceção.
+- Se `MemAvailable` estiver ausente, for inválido ou maior que `MemTotal`, `parsearMemoria` devolve `NaN` nos três campos como sentinela; `coletarMetricas` converte isso em `fonte: "indisponivel"`, `motivo: "dados_invalidos"`, sem exceção e sem `NaN` na resposta HTTP.
 - `coletarMetricas` mantém: `Promise.all` das 3 leituras, intervalo de 1 s para o delta de `cpu.stat`, `statfs(METRICS_DISK_PATH)` e os motivos `cgroup_ausente`, `dados_invalidos`, `disco_indisponivel`.
 - Cache de 5 s, single-flight e fallback `coleta_falhou` permanecem idênticos; polling da UI permanece em 5 s.
 - `fonte` continua `"cgroup-v2-host"` para não quebrar o contrato; `README.md` passa a descrever que CPU vem do cgroup do host e RAM de `/proc/meminfo` do host.
