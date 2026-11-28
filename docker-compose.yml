@@ -422,6 +422,11 @@ services:
     env_file:
       - .env
     environment:
+      # env_file injeta .env inteiro; variáveis genéricas de serviço removido
+      # não podem sobrescrever a porta nem o bind do healthcheck
+      # (127.0.0.1:${LANGFUSE_CONTAINER_PORT}).
+      PORT: ${LANGFUSE_CONTAINER_PORT}
+      HOSTNAME: 0.0.0.0
       DATABASE_URL: postgresql://langfuse:${CHAVE_LANGFUSE_DB_PASSWORD}@db-evolution:${POSTGRES_CONTAINER_PORT}/langfuse
       NEXTAUTH_URL: ${LANGFUSE_NEXTAUTH_URL}
       NEXTAUTH_SECRET: ${LANGFUSE_NEXTAUTH_SECRET}
@@ -473,6 +478,10 @@ services:
     env_file:
       - .env
     environment:
+      # Mesmo vazamento do web: healthcheck em
+      # 127.0.0.1:${LANGFUSE_WORKER_CONTAINER_PORT} exige bind em 0.0.0.0.
+      PORT: ${LANGFUSE_WORKER_CONTAINER_PORT}
+      HOSTNAME: 0.0.0.0
       DATABASE_URL: postgresql://langfuse:${CHAVE_LANGFUSE_DB_PASSWORD}@db-evolution:${POSTGRES_CONTAINER_PORT}/langfuse
       NEXTAUTH_URL: ${LANGFUSE_NEXTAUTH_URL}
       SALT: ${LANGFUSE_SALT}
