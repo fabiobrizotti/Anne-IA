@@ -469,6 +469,22 @@ Valida 401 sem sessão, listagem autenticada com registros, anti-loop (contagem 
 
 ---
 
+### 8.6. Hardening do Container do Dashboard
+
+O serviço `dashboard` no `docker-compose.yml` roda endurecido, com as três variáveis declaradas em `.env.example` (sincronizadas para o `.env` via `./scripts/sync-env.sh`):
+
+| Variável | Default | Efeito no Compose |
+|---|---|---|
+| `DASHBOARD_UID` | `10001` | primeira parte de `user: "${DASHBOARD_UID}:${DASHBOARD_GID}"` — processo não-root |
+| `DASHBOARD_GID` | `10001` | segunda parte do `user` acima |
+| `DASHBOARD_MEM_LIMIT` | `512m` | `mem_limit` do serviço (teto de memória) |
+
+Além do `user` não-root, o serviço aplica `security_opt: no-new-privileges:true`, `cap_drop: [ALL]`, `read_only: true` com `tmpfs: /tmp` (o serviço não tem volumes montados e não escreve fora de `/tmp` em runtime).
+
+**Atenção ao reduzir `DASHBOARD_MEM_LIMIT` abaixo do consumo medido**: o kernel passa a matar o processo do container (OOM kill) em vez de apenas desacelerá-lo — o container morre, o healthcheck `/api/health` falha e o `restart: unless-stopped` entra em loop de reinícios. Meça o consumo real (ex.: `docker stats dashboard`) e só depois reduza, mantendo folga sobre o pico observado.
+
+---
+
 ## 9. Atualizar Schema sem Perda de Dados, Governança LGPD e Recriação Total
 
 ### 9.1. Reaplicar `init.sql` em Banco em Execução (Sem Apagar Dados)

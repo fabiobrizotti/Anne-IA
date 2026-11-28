@@ -614,6 +614,17 @@ services:
       timeout: 3s
       retries: 3
       start_period: 5s
+    # Hardening: processo não-root, sem escalada de privilégio, sem capabilities,
+    # imagem somente leitura com tmpfs em /tmp e teto de memória do serviço.
+    user: "${DASHBOARD_UID}:${DASHBOARD_GID}"
+    security_opt:
+      - "no-new-privileges:true"
+    cap_drop:
+      - ALL
+    read_only: true
+    tmpfs:
+      - /tmp
+    mem_limit: ${DASHBOARD_MEM_LIMIT}
 
   # ============================================================================
   # PGBOUNCER — CONNECTION POOLER PARA POSTGRESQL
