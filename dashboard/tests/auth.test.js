@@ -146,6 +146,26 @@ describe('2. Cifra Autenticada AES-256-GCM para PII (LGPD Art. 46)', () => {
       process.env = anterior;
     }
   });
+
+  it('encryptCpf deve rejeitar chave de ambiente CPF_ENC_KEY com 16 bytes', () => {
+    const anterior = { ...process.env };
+    try {
+      process.env.CPF_ENC_KEY = Buffer.alloc(16).toString('base64');
+      assert.throws(() => auth.encryptCpf('12345678901'), /Chave de criptografia inválida|CPF_ENC_KEY/i);
+    } finally {
+      process.env = anterior;
+    }
+  });
+
+  it('hashCpf deve rejeitar chave de ambiente CPF_HMAC_KEY com 16 bytes', () => {
+    const anterior = { ...process.env };
+    try {
+      process.env.CPF_HMAC_KEY = Buffer.alloc(16).toString('base64');
+      assert.throws(() => auth.hashCpf('12345678901'), /Chave HMAC|CPF_HMAC_KEY/i);
+    } finally {
+      process.env = anterior;
+    }
+  });
 });
 
 describe('3. Blind Index HMAC-SHA256 (Busca Determinística LGPD)', () => {
