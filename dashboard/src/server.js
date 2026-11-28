@@ -10,6 +10,7 @@ const { criarSyncModelos } = require('./modelos-sync');
 const { criarAdapterLiteLLM } = require('./modelos-sync-litellm');
 const { criarAdapterLangfuse } = require('./modelos-sync-langfuse');
 const { slugModelo } = require('./modelos-sync-mapping');
+const { obterOuCriarCodigo, guardarCodigo, limparCodigo } = require('./pairing-cache');
 
 const app = express();
 const port = parseInt(process.env.PORT || '3000', 10);
@@ -1749,60 +1750,116 @@ app.all('/api/v1/instances/:id/connect', async (req, res) => {
     const number = req.body?.number || req.query?.number;
 
     let cleanNumber = null;
-    let endpoint = `/instance/connect/${encodeURIComponent(id)}`;
+    const endpoint = `/instance/connect/${encodeURIComponent(id)}`;
 
     if (number) {
       cleanNumber = normalizePhoneNumber(number);
       if (!cleanNumber || cleanNumber.length < 10) {
         return res.status(400).json({ success: false, error: 'Número de telefone inválido. Informe com DDD e país.' });
       }
-      endpoint += `?number=${cleanNumber}`;
     }
 
-    let evoRes = await evolutionFetch(endpoint);
+    let dados;
 
-    if (!evoRes.ok) {
-      const msg = extractEvoError(evoRes.data, 'Falha ao solicitar conexão ao WhatsApp');
-      const isAlreadyConnected = msg.toLowerCase().includes('already connected') || msg.toLowerCase().includes('conectada');
-      return res.status(evoRes.status).json({
-        success: false,
-        error: isAlreadyConnected ? 'Instância já está conectada ao WhatsApp.' : msg
-      });
-    }
-
-    let base64 = evoRes.data?.base64 || evoRes.data?.qrcode?.base64 || null;
-    let code = evoRes.data?.code || evoRes.data?.qrcode?.code || null;
-    let pairingCode = evoRes.data?.pairingCode || null;
-
-    // O Baileys publica o QR/código de pareamento de forma assíncrona: a primeira
-    // resposta pode vir vazia. Faz até 4 consultas (1,2s) à Evolution, que devolve
-    // o QR em cache quando a instância já está "connecting" (sem abrir novo socket).
-    const wantsPairing = Boolean(cleanNumber);
-    for (let attempt = 1; attempt <= 4; attempt++) {
-      if ((wantsPairing && pairingCode) || (!wantsPairing && (base64 || code))) break;
-      await new Promise((resolve) => setTimeout(resolve, 1200));
-
-      const pollRes = await evolutionFetch(endpoint);
-      if (!pollRes.ok) continue;
-      evoRes = pollRes;
-      pairingCode = pollRes.data?.pairingCode || pairingCode;
-      base64 = pollRes.data?.base64 || pollRes.data?.qrcode?.base64 || base64;
-      code = pollRes.data?.code || pollRes.data?.qrcode?.code || code;
-    }
-
-    res.json({
-      success: true,
-      data: {
-        pairingCode,
-        base64,
-        code,
-        count: evoRes.data?.count || 1
+    if (cleanNumber) {
+      // Single-flight: a única chamada com o parâmetro number fica dentro de
+      // obterOuCriarCodigo; requisições paralelas compartilham a promessa e
+      // recebem o mesmo código até o TTL expirar.
+      let primeiraResposta = null;
+      let entrada;
+      try {
+        entrada = await obterOuCriarCodigo(id, async () => {
+          const evoRes = await evolutionFetch(`${endpoint}?number=${cleanNumber}`);
+          primeiraResposta = evoRes;
+          if (!evoRes.ok) {
+            const erro = new Error(extractEvoError(evoRes.data, 'Falha ao solicitar conexão ao WhatsApp'));
+            erro.status = evoRes.status;
+            throw erro;
+          }
+          return evoRes.data?.pairingCode || null;
+        });
+      } catch (err) {
+        if (!err.status) throw err;
+        const msg = err.message;
+        const isAlreadyConnected = msg.toLowerCase().includes('already connected') || msg.toLowerCase().includes('conectada');
+        return res.status(err.status).json({
+          success: false,
+          error: isAlreadyConnected ? 'Instância já está conectada ao WhatsApp.' : msg
+        });
       }
-    });
+
+      if (entrada.code) {
+        dados = { pairingCode: entrada.code, expiresAt: entrada.expiresAt, validade_ms: entrada.validade_ms };
+      } else {
+        // Sem código na primeira resposta: repetir a chamada com number faria
+        // o Baileys gerar outro código. Espera pelo estado (até 4 consultas,
+        // 1,2 s entre elas) e faz uma única leitura sem number quando sai de
+        // "close".
+        let estado = 'close';
+        for (let attempt = 1; attempt <= 4; attempt += 1) {
+          await new Promise((resolve) => setTimeout(resolve, 1200));
+          const pollRes = await evolutionFetch(`/instance/connectionState/${encodeURIComponent(id)}`);
+          if (!pollRes.ok) continue;
+          estado = pollRes.data?.instance?.state || pollRes.data?.state || 'close';
+          if (estado !== 'close') break;
+        }
+
+        const leitura = estado !== 'close' ? await evolutionFetch(endpoint) : null;
+        const primeira = primeiraResposta?.data || {};
+        const finais = leitura?.ok ? leitura.data : {};
+        const pairingCode = finais.pairingCode || primeira.pairingCode || null;
+
+        if (pairingCode) {
+          const entradaFinal = guardarCodigo(id, pairingCode);
+          dados = { pairingCode, expiresAt: entradaFinal.expiresAt, validade_ms: entradaFinal.validade_ms };
+        } else {
+          dados = {
+            pairingCode: null,
+            base64: finais.base64 || finais.qrcode?.base64 || primeira.base64 || primeira.qrcode?.base64 || null,
+            code: finais.code || finais.qrcode?.code || primeira.code || primeira.qrcode?.code || null,
+            count: finais.count || primeira.count || 1
+          };
+        }
+      }
+    } else {
+      // QR (sem number): mantém o laço de consultas ao próprio /connect — o
+      // Baileys publica o QR de forma assíncrona e a Evolution devolve o QR em
+      // cache quando a instância já está "connecting" (sem abrir novo socket).
+      let evoRes = await evolutionFetch(endpoint);
+
+      if (!evoRes.ok) {
+        const msg = extractEvoError(evoRes.data, 'Falha ao solicitar conexão ao WhatsApp');
+        const isAlreadyConnected = msg.toLowerCase().includes('already connected') || msg.toLowerCase().includes('conectada');
+        return res.status(evoRes.status).json({
+          success: false,
+          error: isAlreadyConnected ? 'Instância já está conectada ao WhatsApp.' : msg
+        });
+      }
+
+      let base64 = evoRes.data?.base64 || evoRes.data?.qrcode?.base64 || null;
+      let code = evoRes.data?.code || evoRes.data?.qrcode?.code || null;
+      let pairingCode = evoRes.data?.pairingCode || null;
+
+      for (let attempt = 1; attempt <= 4; attempt += 1) {
+        if (base64 || code) break;
+        await new Promise((resolve) => setTimeout(resolve, 1200));
+
+        const pollRes = await evolutionFetch(endpoint);
+        if (!pollRes.ok) continue;
+        evoRes = pollRes;
+        pairingCode = evoRes.data?.pairingCode || pairingCode;
+        base64 = evoRes.data?.base64 || evoRes.data?.qrcode?.base64 || base64;
+        code = evoRes.data?.code || evoRes.data?.qrcode?.code || code;
+      }
+
+      dados = { pairingCode, base64, code, count: evoRes.data?.count || 1 };
+    }
+
+    res.json({ success: true, data: dados });
     logger.writeLog('info', 'instances', `Conexão solicitada: ${id}`, {
       instancia: id,
-      modo: pairingCode ? 'pairing_code' : 'qrcode',
-      tem_qrcode: Boolean(base64)
+      modo: dados.pairingCode ? 'pairing_code' : 'qrcode',
+      tem_qrcode: Boolean(dados.base64)
     }, id).catch(() => {});
   } catch (err) {
     console.error('[api] Erro ao conectar instância:', err);
@@ -1820,6 +1877,7 @@ app.get('/api/v1/instances/:id/status', async (req, res) => {
     const evoRes = await evolutionFetch(`/instance/connectionState/${encodeURIComponent(id)}`);
 
     const state = evoRes.data?.instance?.state || evoRes.data?.state || 'close';
+    if (state === 'open') limparCodigo(id);
     res.set('Cache-Control', 'no-store');
     res.json({ success: true, state });
   } catch (err) {
@@ -2033,6 +2091,7 @@ app.post('/api/v1/instances/:id/restart', async (req, res) => {
       method: 'POST'
     });
 
+    if (evoRes.ok) limparCodigo(id);
     res.json({ success: evoRes.ok, data: evoRes.data });
     logger.writeLog(evoRes.ok ? 'info' : 'warn', 'instances', `Reinício solicitado: ${id}`, {
       instancia: id,
