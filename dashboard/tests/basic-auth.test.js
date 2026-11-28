@@ -88,6 +88,47 @@ describe('Basic Auth — allowlist /api/v1/logs', () => {
     assert.equal(body.success, false);
   });
 
+  test('Basic Auth válido em /api/v1/auth/register recebe 403 fora da allowlist', async (t) => {
+    const port = await freePort();
+    const child = dashboard(port);
+    t.after(() => child.kill());
+
+    await waitFor(`http://127.0.0.1:${port}/api/health`, child);
+
+    const res = await fetch(`http://127.0.0.1:${port}/api/v1/auth/register`, {
+      method: 'POST',
+      headers: { ...basicAuthHeaders(), 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        nome: 'Teste',
+        cpf: '12345678901',
+        email: 'teste.anonimo@anne-ia.local',
+        password: 'SenhaCorreta#2026',
+        aceitou_termos: true,
+        aceitou_privacidade: true
+      })
+    });
+    assert.equal(res.status, 403, 'Basic Auth válido em /api/v1/auth/register não deve ser aceito (master via Basic)');
+    const body = await res.json();
+    assert.equal(body.success, false);
+  });
+
+  test('Basic Auth válido em /api/v1/auth/login recebe 403 fora da allowlist', async (t) => {
+    const port = await freePort();
+    const child = dashboard(port);
+    t.after(() => child.kill());
+
+    await waitFor(`http://127.0.0.1:${port}/api/health`, child);
+
+    const res = await fetch(`http://127.0.0.1:${port}/api/v1/auth/login`, {
+      method: 'POST',
+      headers: { ...basicAuthHeaders(), 'Content-Type': 'application/json' },
+      body: JSON.stringify({ identifier: 'admin@anne-ia.local', password: 'senha-teste' })
+    });
+    assert.equal(res.status, 403, 'Basic Auth válido em /api/v1/auth/login não deve ser aceito');
+    const body = await res.json();
+    assert.equal(body.success, false);
+  });
+
   test('Basic Auth válido em /api/v1/logs?limit=1 recebe permissão servico (logs.read)', { skip: !process.env.TEST_DATABASE_URL }, async (t) => {
     const port = await freePort();
     const child = dashboard(port, process.env.TEST_DATABASE_URL);
@@ -123,5 +164,34 @@ describe('Contrato estático do middleware Basic Auth', () => {
 
   test('Basic Auth válido dentro da allowlist recebe role servico', () => {
     assert.match(src, /id:\s*'servico-basic',\s*role:\s*'servico'/);
+  });
+
+  test('pentest_dashboard.sh define BASE_URL antes do primeiro uso', () => {
+    const pentest = fs.readFileSync(path.join(DASHBOARD_DIR, '..', 'tests', 'pentest_dashboard.sh'), 'utf8');
+    const baseIdx = pentest.indexOf('BASE_URL=');
+    const firstUseIdx = pentest.search(/\$\{BASE_URL\}/);
+    assert.ok(baseIdx > -1, 'pentest_dashboard.sh deve definir BASE_URL');
+    assert.ok(firstUseIdx > -1, 'pentest_dashboard.sh deve usar ${BASE_URL}');
+    assert.ok(baseIdx < firstUseIdx, 'BASE_URL deve ser atribuido antes do primeiro uso');
+  });
+
+  test('handlers de auth/me e permissoes/matrix nao usam Basic como fallback de admin', () => {
+    const handlerSrc = (src, startMarker) => {
+      const start = src.indexOf(startMarker);
+      const endMarker = '\n});';
+      const end = src.indexOf(endMarker, start);
+      const endIdx = end === -1 ? src.length : end + endMarker.length;
+      return src.slice(start, endIdx);
+    };
+
+    const meSrc = handlerSrc(src, "app.get('/api/v1/auth/me'");
+    assert.doesNotMatch(meSrc, /verifyBasicAuth/, 'auth/me deve autenticar apenas via sessão');
+    assert.doesNotMatch(meSrc, /id:\s*'basic'/, 'auth/me não deve fabricar identidade Basic');
+    assert.doesNotMatch(meSrc, /system-basic-auth/, 'auth/me não deve fabricar identidade Basic');
+
+    const matrixSrc = handlerSrc(src, "app.get('/api/v1/permissoes/matrix'");
+    assert.doesNotMatch(matrixSrc, /verifyBasicAuth/, 'permissoes/matrix deve autenticar apenas via sessão');
+    assert.doesNotMatch(matrixSrc, /id:\s*'basic'/, 'permissoes/matrix não deve fabricar identidade Basic');
+    assert.doesNotMatch(matrixSrc, /system-basic-auth/, 'permissoes/matrix não deve fabricar identidade Basic');
   });
 });

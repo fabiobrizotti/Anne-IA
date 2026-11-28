@@ -288,12 +288,7 @@ app.use('/api/v1', async (req, res, next) => {
 
   if (basicValid) {
     const isLogsRoute = BASIC_AUTH_ALLOWLIST.some((prefix) => fullPath.startsWith(prefix));
-    const isPublicAuthRoute = fullPath.startsWith('/api/v1/auth/') &&
-      (fullPath === '/api/v1/auth/login' ||
-       fullPath === '/api/v1/auth/register' ||
-       fullPath.startsWith('/api/v1/auth/legal/'));
-    const isLogsIngest = req.method === 'POST' && fullPath.startsWith('/api/v1/logs/ingest');
-    const basicAllowedHere = isLogsRoute || isPublicAuthRoute || isLogsIngest;
+    const basicAllowedHere = isLogsRoute;
 
     if (!basicAllowedHere) {
       // Basic Auth válido fora da allowlist não recebe privilégio algum.
@@ -583,7 +578,7 @@ app.post('/api/v1/auth/register', async (req, res) => {
   const user = await resolveSessionUser(req);
 
   const isMaster = user && (user.customer_code?.startsWith('ADM-') || user.email === masterEmail || user.nome?.includes(masterUsername));
-  if (!isMaster && !verifyBasicAuth(req)) {
+  if (!isMaster) {
     await auth.recordAudit(pool, {
       identificador: 'unknown',
       evento: 'REGISTER_DENIED_NOT_MASTER',
@@ -811,18 +806,6 @@ app.get('/api/v1/auth/me', async (req, res) => {
   const user = await resolveSessionUser(req);
   if (user) {
     return res.json({ success: true, data: user });
-  }
-  if (verifyBasicAuth(req)) {
-    return res.json({
-      success: true,
-      data: {
-        id: 'system-basic-auth',
-        nome: `Administrador (${authUser})`,
-        email: 'admin@anne-ia.local',
-        role: 'admin',
-        customer_code: 'SYS-ADMIN'
-      }
-    });
   }
   res.status(401).json({ success: false, error: 'Não autenticado' });
 });
@@ -1303,11 +1286,11 @@ app.post('/api/v1/logs/limpar', requirePermission('logs', 'delete'), async (req,
 // GET /api/v1/permissoes/matrix - Matriz de permissões efetivas do usuário
 app.get('/api/v1/permissoes/matrix', async (req, res) => {
   const user = await resolveSessionUser(req);
-  if (!user && !verifyBasicAuth(req)) {
+  if (!user) {
     return res.status(401).json({ success: false, error: 'Não autenticado' });
   }
 
-  const effectiveUser = user || { role: 'admin', id: 'basic' };
+  const effectiveUser = user;
 
   // Se admin, retorna todas as permissões possíveis
   if (effectiveUser.role === 'admin') {

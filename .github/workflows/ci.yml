@@ -201,6 +201,7 @@ jobs:
             -X POST -H 'Content-Type: application/json' -H 'X-Requested-With: XMLHttpRequest' \
             -d "{\"identifier\":\"${DASH_EMAIL}\",\"password\":\"${DASH_PASS}\"}" \
             "http://127.0.0.1:${DASH_PORT}/api/v1/auth/login")"
+          test "${LOGIN_CODE}" = "200"
           HTTP_CODE="$(curl -s -o /dev/null -w '%{http_code}' -b "${COOKIE_FILE}" \
             "http://127.0.0.1:${DASH_PORT}/api/v1/financeiro")"
           echo "financeiro (pool frio): HTTP ${HTTP_CODE}"
