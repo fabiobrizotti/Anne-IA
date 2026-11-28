@@ -1507,6 +1507,54 @@ input:checked + .slider:before {
   margin-top: 4px;
 }
 
+.desempenho-metrics {
+  margin-top: 16px;
+}
+
+.desempenho-card .metric-sublabel {
+  min-height: 1.4em;
+}
+
+.desempenho-progress {
+  width: 100%;
+  height: 10px;
+  margin-top: 10px;
+  appearance: none;
+  border: 0 solid;
+  border-radius: var(--radius);
+  overflow: clip;
+  background: var(--bg-subtle);
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.08);
+  container-type: inline-size;
+}
+
+.desempenho-progress::-webkit-progress-bar {
+  background: transparent;
+}
+
+.desempenho-progress::-webkit-progress-value {
+  background: var(--text-main);
+  border-radius: var(--radius);
+  transition: inline-size 0.3s;
+}
+
+.desempenho-progress::-moz-progress-bar {
+  background: var(--text-main);
+  border-radius: var(--radius);
+  transition: inline-size 0.3s;
+}
+
+.desempenho-status,
+.desempenho-source {
+  margin-top: 8px;
+}
+
+@media (max-width: 720px) {
+  .desempenho-metrics {
+    grid-template-columns: 1fr;
+  }
+}
+
 .delta-badge {
   font-size: 11px;
   font-weight: 600;

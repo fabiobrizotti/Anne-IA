@@ -33,6 +33,10 @@
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 7h16"/><path d="M4 12h16"/><path d="M4 17h16"/><line x1="12" y1="2" x2="12" y2="22"/></svg>
           Logs do Sistema
         </button>
+        <button class="page-tab" data-page-tab="tab-desempenho">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
+          Desempenho
+        </button>
         <button class="page-tab" data-page-tab="tab-usuarios" id="tab-usuarios-btn" style="display: none;">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
           Usuários e Permissões
@@ -558,7 +562,47 @@
     </main>
   </div>
 
-  <!-- ABA 5: Usuários e Permissões (Admin only) -->
+  <!-- ABA 5: Desempenho da VPS -->
+  <section id="tab-desempenho" class="page-content" aria-labelledby="desempenho-title">
+    <div class="tab-header">
+      <h2 id="desempenho-title">Desempenho da VPS</h2>
+      <p class="subtitle text-sm">Uso de CPU, memória e disco informado pelo servidor.</p>
+    </div>
+
+    <div class="metrics desempenho-metrics" aria-describedby="metrics-source">
+      <article class="card metric-card desempenho-card">
+        <div class="metric-header-row">
+          <label class="metric-label" for="kpi-cpu-bar">CPU</label>
+          <span id="kpi-cpu" class="metric-value">--</span>
+        </div>
+        <progress id="kpi-cpu-bar" class="desempenho-progress" max="100" value="0" aria-describedby="kpi-cpu-detail">0%</progress>
+        <span id="kpi-cpu-detail" class="metric-sublabel">Aguardando dados</span>
+      </article>
+
+      <article class="card metric-card desempenho-card">
+        <div class="metric-header-row">
+          <label class="metric-label" for="kpi-ram-bar">Memória RAM</label>
+          <span id="kpi-ram" class="metric-value">--</span>
+        </div>
+        <progress id="kpi-ram-bar" class="desempenho-progress" max="100" value="0" aria-describedby="kpi-ram-detail">0%</progress>
+        <span id="kpi-ram-detail" class="metric-sublabel">Aguardando dados</span>
+      </article>
+
+      <article class="card metric-card desempenho-card">
+        <div class="metric-header-row">
+          <label class="metric-label" for="kpi-disco-bar">Disco</label>
+          <span id="kpi-disco" class="metric-value">--</span>
+        </div>
+        <progress id="kpi-disco-bar" class="desempenho-progress" max="100" value="0" aria-describedby="kpi-disco-detail">0%</progress>
+        <span id="kpi-disco-detail" class="metric-sublabel">Aguardando dados</span>
+      </article>
+    </div>
+
+    <p id="metrics-updated" class="metric-sublabel desempenho-status" role="status" aria-live="polite">Aguardando coleta.</p>
+    <p id="metrics-source" class="metric-sublabel desempenho-source">Fonte: aguardando coleta.</p>
+  </section>
+
+  <!-- ABA 6: Usuários e Permissões (Admin only) -->
   <div id="tab-usuarios" class="page-content">
     <div class="tab-header">
       <h2>Gestão de Usuários e Permissões</h2>
