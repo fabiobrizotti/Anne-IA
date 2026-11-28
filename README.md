@@ -196,7 +196,7 @@ A infraestrutura utiliza o `.env.example` como fonte única da verdade estrutura
 - `GITHUB_TOKEN`: Formato `ghp_...` ou token pessoal para clonar os workflows no n8n-import.
 - `N8N_INSTANCE_OWNER_EMAIL`: E-mail do owner da instância n8n.
 - `N8N_INSTANCE_OWNER_MANAGED_BY_ENV`: `false` no `.env.example` — provisionamento automático do owner desativado (owner gerenciado manualmente via UI/API).
-- `N8N_INSTANCE_OWNER_PASSWORD_HASH`: vazio no `.env.example`; preenchido pelo `scripts/generate-passwords.sh` quando necessário.
+- `N8N_INSTANCE_OWNER_PASSWORD_HASH`: vazio no `.env.example`; nenhum script gera esse valor — preencha manualmente com um hash bcrypt (ex.: `htpasswd -B` ou pela UI/API do n8n).
 - `PGBOUNCER_PASSWORD`: Senha do usuário de aplicação do PgBouncer (sincronizada em `CHAVE_PGBOUNCER_PASSWORD`).
 - `PGBOUNCER_ADMIN_PASSWORD`: Senha do usuário admin do PgBouncer (sincronizada em `CHAVE_PGBOUNCER_ADMIN_PASSWORD`).
 
