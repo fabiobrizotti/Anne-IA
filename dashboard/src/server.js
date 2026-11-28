@@ -203,6 +203,8 @@ async function resolveSessionUser(req) {
 const authEnabled = process.env.DASHBOARD_AUTH_ENABLED === 'true';
 const authUser = process.env.DASHBOARD_USERNAME || 'admin';
 const authPass = process.env.DASHBOARD_PASSWORD || '';
+// Allowlist de rotas que podem usar Basic Auth: apenas a leitura/escrita de logs.
+const BASIC_AUTH_ALLOWLIST = ['/api/v1/logs'];
 
 function verifyBasicAuth(req) {
   if (!authEnabled || !authPass) return false;
@@ -267,8 +269,40 @@ app.use('/api/v1', async (req, res, next) => {
     return next();
   }
 
-  if (verifyBasicAuth(req)) {
-    req.user = { id: 'basic', role: 'admin', nome: 'Admin' };
+  const ip = req.ip || req.socket.remoteAddress || '';
+  const basicIdentifier = `basic:${authUser}`;
+  let basicValid = false;
+
+  if (authEnabled && authPass && String(req.headers.authorization || '').startsWith('Basic ')) {
+    const bfCheck = auth.checkBruteForce(ip, basicIdentifier);
+    if (bfCheck.blocked) {
+      return res.status(429).json({ success: false, error: bfCheck.error });
+    }
+    basicValid = verifyBasicAuth(req);
+    if (basicValid) {
+      auth.resetBruteForce(ip, basicIdentifier);
+    } else {
+      auth.recordBruteForceFailure(ip, basicIdentifier);
+    }
+  }
+
+  if (basicValid) {
+    const isLogsRoute = BASIC_AUTH_ALLOWLIST.some((prefix) => fullPath.startsWith(prefix));
+    const isPublicAuthRoute = fullPath.startsWith('/api/v1/auth/') &&
+      (fullPath === '/api/v1/auth/login' ||
+       fullPath === '/api/v1/auth/register' ||
+       fullPath.startsWith('/api/v1/auth/legal/'));
+    const isLogsIngest = req.method === 'POST' && fullPath.startsWith('/api/v1/logs/ingest');
+    const basicAllowedHere = isLogsRoute || isPublicAuthRoute || isLogsIngest;
+
+    if (!basicAllowedHere) {
+      // Basic Auth válido fora da allowlist não recebe privilégio algum.
+      return res.status(403).json({ success: false, error: 'Autenticação Basic não habilitada para esta rota.' });
+    }
+
+    if (isLogsRoute) {
+      req.user = { id: 'servico-basic', role: 'servico', nome: 'Integração' };
+    }
     return next();
   }
 
@@ -1433,6 +1467,7 @@ async function loadPermissoesCache() {
 function canAccessResource(user, recurso, acao) {
   if (!user) return false;
   if (user.role === 'admin') return true;  // Admin tem acesso total (wildcard *)
+  if (user.role === 'servico') return recurso === 'logs' && (acao === 'read' || acao === 'create');
 
   // Se cache não carregado, tenta carregar (fallback para defaults conservadores)
   if (!permissoesCacheLoaded) {

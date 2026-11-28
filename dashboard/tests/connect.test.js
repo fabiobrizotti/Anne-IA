@@ -10,6 +10,10 @@ const path = require('node:path');
 
 const DASHBOARD_DIR = path.join(__dirname, '..');
 
+// Sem banco provisionado (TEST_DATABASE_URL), a autenticação por sessão não é
+// possível: os testes de integração que antes usavam Basic Auth agora pulam.
+const skipSemSessao = !process.env.TEST_DATABASE_URL;
+
 function listen(server) {
   return new Promise((resolve) => server.listen(0, '127.0.0.1', () => resolve(server.address().port)));
 }
@@ -29,7 +33,7 @@ function dashboard(port, evolutionPort) {
       PORT: String(port),
       EVOLUTION_API_URL: `http://127.0.0.1:${evolutionPort}`,
       EVOLUTION_API_KEY: 'chave-teste',
-      DATABASE_URL: '',
+      DATABASE_URL: process.env.TEST_DATABASE_URL || '',
       REDIS_URL: '',
       DASHBOARD_AUTH_ENABLED: 'true',
       DASHBOARD_USERNAME: 'admin',
@@ -55,7 +59,30 @@ function authHeaders() {
   return { Authorization: `Basic ${Buffer.from('admin:senha-teste').toString('base64')}` };
 }
 
-test('connect espera o QR quando a primeira resposta da Evolution vem vazia', async (t) => {
+// Obtém cookie de sessão via login real (POST /api/v1/auth/login) — usado
+// apenas quando TEST_DATABASE_URL está definido (banco provisionado).
+async function loginSession(port) {
+  const res = await fetch(`http://127.0.0.1:${port}/api/v1/auth/login`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
+    body: JSON.stringify({
+      identifier: process.env.DASHBOARD_EMAIL || 'admin@anne-ia.local',
+      password: process.env.DASHBOARD_PASSWORD || 'senha-teste',
+      remember_me: false
+    })
+  });
+  const raw = typeof res.headers.getSetCookie === 'function'
+    ? res.headers.getSetCookie().join('; ')
+    : (res.headers.get('set-cookie') || '');
+  const pair = raw.split(';')[0];
+  const eq = pair.indexOf('=');
+  const name = pair.slice(0, eq).trim();
+  const value = pair.slice(eq + 1);
+  if (!name) return '';
+  return `${name}=${value}`;
+}
+
+test(`connect espera o QR quando a primeira resposta da Evolution vem vazia${skipSemSessao ? ' [skip: sem TEST_DATABASE_URL]' : ''}`, { skip: skipSemSessao }, async (t) => {
   let connectCalls = 0;
   const evolution = http.createServer((req, res) => {
     res.setHeader('Content-Type', 'application/json');
@@ -77,9 +104,11 @@ test('connect espera o QR quando a primeira resposta da Evolution vem vazia', as
 
   await waitFor(`http://127.0.0.1:${port}/api/health`, child);
 
+  const cookie = process.env.TEST_DATABASE_URL ? await loginSession(port) : '';
+  const headers = cookie ? { Cookie: cookie } : authHeaders();
   const res = await fetch(`http://127.0.0.1:${port}/api/v1/instances/diag/connect`, {
     method: 'POST',
-    headers: { ...authHeaders(), 'Content-Type': 'application/json' },
+    headers: { ...headers, 'Content-Type': 'application/json' },
     body: '{}'
   });
   assert.equal(res.status, 200);
@@ -88,7 +117,7 @@ test('connect espera o QR quando a primeira resposta da Evolution vem vazia', as
   assert.ok(connectCalls >= 2, `esperava nova consulta à Evolution, houve ${connectCalls}`);
 });
 
-test('status não é cacheado pelo navegador', async (t) => {
+test(`status não é cacheado pelo navegador${skipSemSessao ? ' [skip: sem TEST_DATABASE_URL]' : ''}`, { skip: skipSemSessao }, async (t) => {
   const evolution = http.createServer((req, res) => {
     res.setHeader('Content-Type', 'application/json');
     res.end(JSON.stringify({ instance: { instanceName: 'diag', state: 'connecting' } }));
@@ -100,13 +129,15 @@ test('status não é cacheado pelo navegador', async (t) => {
 
   await waitFor(`http://127.0.0.1:${port}/api/health`, child);
 
+  const cookie = process.env.TEST_DATABASE_URL ? await loginSession(port) : '';
+  const headers = cookie ? { Cookie: cookie } : authHeaders();
   const url = `http://127.0.0.1:${port}/api/v1/instances/diag/status`;
-  const first = await fetch(url, { headers: authHeaders() });
+  const first = await fetch(url, { headers });
   assert.equal(first.status, 200);
   assert.match(first.headers.get('cache-control') || '', /no-store/);
 
   const second = await fetch(url, {
-    headers: { ...authHeaders(), 'If-None-Match': first.headers.get('etag') || '"estado-antigo"' }
+    headers: { ...headers, 'If-None-Match': first.headers.get('etag') || '"estado-antigo"' }
   });
   assert.equal(second.status, 200);
   assert.equal((await second.json()).state, 'connecting');

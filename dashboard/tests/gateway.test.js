@@ -12,6 +12,10 @@ const path = require('node:path');
 
 const DASHBOARD_DIR = path.join(__dirname, '..');
 
+// Sem banco provisionado (TEST_DATABASE_URL), a autenticação por sessão não é
+// possível: os testes de integração que antes usavam Basic Auth agora pulam.
+const skipSemSessao = !process.env.TEST_DATABASE_URL;
+
 function listen(server) {
   return new Promise((resolve) => server.listen(0, '127.0.0.1', () => resolve(server.address().port)));
 }
@@ -33,6 +37,29 @@ async function waitFor(url, child) {
     await new Promise((resolve) => setTimeout(resolve, 50));
   }
   throw new Error(`Dashboard não escutou em ${url}`);
+}
+
+// Obtém cookie de sessão via login real (POST /api/v1/auth/login) — usado
+// apenas quando TEST_DATABASE_URL está definido (banco provisionado).
+async function loginSession(port) {
+  const res = await fetch(`http://127.0.0.1:${port}/api/v1/auth/login`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
+    body: JSON.stringify({
+      identifier: process.env.DASHBOARD_EMAIL || 'admin@anne-ia.local',
+      password: process.env.DASHBOARD_PASSWORD || 'senha-teste',
+      remember_me: false
+    })
+  });
+  const raw = typeof res.headers.getSetCookie === 'function'
+    ? res.headers.getSetCookie().join('; ')
+    : (res.headers.get('set-cookie') || '');
+  const pair = raw.split(';')[0];
+  const eq = pair.indexOf('=');
+  const name = pair.slice(0, eq).trim();
+  const value = pair.slice(eq + 1);
+  if (!name) return '';
+  return `${name}=${value}`;
 }
 
 test('litellm UI wiring', () => {
@@ -69,7 +96,7 @@ test('litellm UI wiring', () => {
   assert.ok(!/colspan="(7|8)"/.test(modelsRender), 'empty state dinâmico da tabela de modelos deve usar colspan="9"');
 });
 
-test('litellm status', async (t) => {
+test(`litellm status${skipSemSessao ? ' [skip: sem TEST_DATABASE_URL]' : ''}`, { skip: skipSemSessao }, async (t) => {
   let authHeaderSeen = null;
   const gateway = http.createServer((req, res) => {
     if (req.url === '/health/liveliness' || req.url === '/health/readiness') {
@@ -96,7 +123,7 @@ test('litellm status', async (t) => {
       PORT: String(dashboardPort),
       LITELLM_URL: `http://127.0.0.1:${gatewayPort}/v1`,
       LITELLM_API_KEY: 'chave-teste',
-      DATABASE_URL: '',
+      DATABASE_URL: process.env.TEST_DATABASE_URL || '',
       REDIS_URL: '',
       DASHBOARD_AUTH_ENABLED: 'true',
       DASHBOARD_USERNAME: 'admin',
@@ -120,8 +147,9 @@ test('litellm status', async (t) => {
   }
 
   const basic = Buffer.from('admin:senha-teste').toString('base64');
+  const cookie = await loginSession(dashboardPort);
   const res = await fetch(`${base}/api/v1/litellm/status`, {
-    headers: { Authorization: `Basic ${basic}` }
+    headers: cookie ? { Cookie: cookie } : { Authorization: `Basic ${basic}` }
   });
   assert.equal(res.status, 200);
   const body = await res.json();
@@ -135,14 +163,14 @@ test('litellm status', async (t) => {
   assert.equal(authHeaderSeen, 'Bearer chave-teste');
 });
 
-test('financeiro fail-closed quando o gateway falha', async (t) => {
+test(`financeiro fail-closed quando o gateway falha${skipSemSessao ? ' [skip: sem TEST_DATABASE_URL]' : ''}`, { skip: skipSemSessao }, async (t) => {
   const dashboardPort = await freePort();
   const child = spawn(process.execPath, ['src/server.js'], {
     cwd: DASHBOARD_DIR,
     env: {
       ...process.env,
       PORT: String(dashboardPort),
-      DATABASE_URL: 'postgresql://u:p@127.0.0.1:1/anneia',
+      DATABASE_URL: process.env.TEST_DATABASE_URL || 'postgresql://u:p@127.0.0.1:1/anneia',
       LITELLM_DATABASE_URL: 'postgresql://u:p@127.0.0.1:1/litellm',
       REDIS_URL: '',
       DASHBOARD_AUTH_ENABLED: 'true',
@@ -154,8 +182,9 @@ test('financeiro fail-closed quando o gateway falha', async (t) => {
   t.after(() => child.kill());
   await waitFor(`http://127.0.0.1:${dashboardPort}/api/health`, child);
   const basic = Buffer.from('admin:senha-teste').toString('base64');
+  const cookie = await loginSession(dashboardPort);
   const res = await fetch(`http://127.0.0.1:${dashboardPort}/api/v1/financeiro`, {
-    headers: { Authorization: `Basic ${basic}` }
+    headers: cookie ? { Cookie: cookie } : { Authorization: `Basic ${basic}` }
   });
   assert.equal(res.status, 503);
 });
