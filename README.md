@@ -444,6 +444,7 @@ O Dashboard administrativo é uma aplicação web ultra-leve construída em **Va
 | `DELETE` | `/api/v1/logs/cache` | Limpa apenas o cache em memória (não apaga o histórico do banco) |
 | `POST` | `/api/v1/logs/limpar` | Remove logs mais antigos que `dias` (admin; usa `fn_limpar_logs_antigos`) |
 | `POST` | `/api/v1/logs/ingest` | Ingestão de eventos externos (n8n, Evolution, scripts) via header `X-Log-Token`; `503` quando `LOG_INGEST_TOKEN` está vazio |
+| `GET` | `/api/v1/metrics` | Métricas da VPS (admin-only): CPU/memória do cgroup v2 do host e disco via `statfs`; cache de 5s e `Cache-Control: no-store` |
 
 ### 8.5. Testes Unitários Nativos (NIST SP 800-63B / LGPD)
 O backend do dashboard inclui suíte completa de testes unitários nativos (`node:test` e `node:assert/strict`), sem dependências extras, executada em menos de 3 segundos:
@@ -482,9 +483,40 @@ O serviço `dashboard` no `docker-compose.yml` roda endurecido, com as três var
 | `DASHBOARD_GID` | `10001` | segunda parte do `user` acima |
 | `DASHBOARD_MEM_LIMIT` | `512m` | `mem_limit` do serviço (teto de memória) |
 
-Além do `user` não-root, o serviço aplica `security_opt: no-new-privileges:true`, `cap_drop: [ALL]`, `read_only: true` com `tmpfs: /tmp` (o serviço não tem volumes montados e não escreve fora de `/tmp` em runtime).
+Além do `user` não-root, o serviço aplica `security_opt: no-new-privileges:true`, `cap_drop: [ALL]`, `read_only: true` com `tmpfs: /tmp` (o único volume é o cgroup do host, somente-leitura; o container não escreve fora de `/tmp` em runtime).
 
 **Atenção ao reduzir `DASHBOARD_MEM_LIMIT` abaixo do consumo medido**: o kernel passa a matar o processo do container (OOM kill) em vez de apenas desacelerá-lo — o container morre, o healthcheck `/api/health` falha e o `restart: unless-stopped` entra em loop de reinícios. Meça o consumo real (ex.: `docker stats dashboard`) e só depois reduza, mantendo folga sobre o pico observado.
+
+---
+
+### 8.7. Métricas da VPS (`GET /api/v1/metrics`)
+
+Endpoint **admin-only** (middleware `requireAdmin`): operador, visualizador, role `servico` e requisições sem sessão não chegam ao handler. Não usa `requirePermission('logs','read')`. O cgroup montado é somente-leitura e nenhum socket do Docker é exposto.
+
+| Variável | Default | Efeito |
+|---|---|---|
+| `HOST_CGROUP_PATH` | `/sys/fs/cgroup` | origem do bind `${HOST_CGROUP_PATH}:/host-cgroup:ro` no serviço `dashboard` |
+| `METRICS_DISK_PATH` | `/` | alvo do `statfs` dentro do container |
+
+Leituras: `/host-cgroup/memory.current`, `memory.max`, `cpu.stat` (duas vezes, com intervalo de 1s), `cpu.max`, `cpuset.cpus.effective`, `/proc/meminfo` e `statfs(METRICS_DISK_PATH)`.
+
+Resposta `200` com `Cache-Control: no-store`:
+
+```json
+{
+  "coletado_em": "2026-11-28T12:34:56.000Z",
+  "cpu": { "percentual": 12.5, "nucleos": 4 },
+  "memoria": { "usada_bytes": 2147483648, "total_bytes": 8589934592, "percentual": 25 },
+  "disco": { "usado_bytes": 327680, "total_bytes": 409600, "percentual": 84.2 },
+  "fonte": "cgroup-v2-host"
+}
+```
+
+Falha de leitura não gera stack nem `500`: o handler responde `200` com `fonte: "indisponivel"`, `motivo` curto (`cgroup_ausente`, `disco_indisponivel` ou `dados_invalidos`) e `cpu`/`memoria`/`disco` em `null`.
+
+Cache de **5 segundos por processo** com promise em voo compartilhada: chamadas concorrentes dentro da janela reaproveitam a mesma coleta; `no-store` evita cache HTTP intermediário.
+
+**Limitação do disco**: `METRICS_DISK_PATH=/` mede o filesystem **root do Docker**, não o uso individual dos volumes nomeados. Para capacidade real dos volumes, consulte o storage do host.
 
 ---
 

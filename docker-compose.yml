@@ -560,6 +560,9 @@ services:
     restart: unless-stopped
     ports:
       - "${DASHBOARD_HOST_BIND}:${DASHBOARD_PORT}:${DASHBOARD_CONTAINER_PORT}"
+    volumes:
+      # cgroup v2 do host, somente leitura, para as métricas de CPU/memória da VPS
+      - ${HOST_CGROUP_PATH}:/host-cgroup:ro
     env_file:
       - .env
     environment:

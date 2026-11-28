@@ -11,6 +11,8 @@ const { criarAdapterLiteLLM } = require('./modelos-sync-litellm');
 const { criarAdapterLangfuse } = require('./modelos-sync-langfuse');
 const { slugModelo } = require('./modelos-sync-mapping');
 const { obterOuCriarCodigo, guardarCodigo, limparCodigo } = require('./pairing-cache');
+const { isAdmin, requireAdmin } = require('./guards');
+const { coletarMetricas, criarCacheMetricas } = require('./metrics');
 
 const app = express();
 const port = parseInt(process.env.PORT || '3000', 10);
@@ -320,10 +322,6 @@ app.use('/api/v1', async (req, res, next) => {
 });
 
 // Helpers de Autorização RBAC / Isolamento Multi-Tenant
-function isAdmin(req) {
-  return Boolean(req.user && req.user.role === 'admin');
-}
-
 function canAccessInstance(req, targetId) {
   if (!req.user) return false;
   if (req.user.role === 'admin') return true;
@@ -812,10 +810,6 @@ app.get('/api/v1/auth/me', async (req, res) => {
 });
 
 // Helpers de Autorização RBAC / Isolamento Multi-Tenant
-function isAdmin(req) {
-  return Boolean(req.user && req.user.role === 'admin');
-}
-
 function canAccessInstance(req, targetId) {
   if (!req.user) return false;
   if (req.user.role === 'admin') return true;
@@ -1406,10 +1400,6 @@ app.delete('/api/v1/permissoes/:id', requirePermission('usuarios', 'delete'), as
 });
 
 // Helpers de Autorização RBAC / Isolamento Multi-Tenant
-function isAdmin(req) {
-  return Boolean(req.user && req.user.role === 'admin');
-}
-
 function canAccessInstance(req, targetId) {
   if (!req.user) return false;
   if (req.user.role === 'admin') return true;
@@ -1500,6 +1490,16 @@ function requirePermission(recurso, acao) {
     next();
   };
 }
+
+// Métricas da VPS: cache de 5s por processo com promise em voo compartilhada.
+// O guard admin-only vem antes do handler; o handler sempre responde 200.
+const cacheMetricas = criarCacheMetricas(coletarMetricas);
+
+app.get('/api/v1/metrics', requireAdmin, async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  const metricas = await cacheMetricas.obter();
+  res.status(200).json(metricas);
+});
 
 // Carrega permissões na inicialização
 loadPermissoesCache().catch(() => {});
