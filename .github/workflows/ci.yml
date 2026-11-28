@@ -155,8 +155,8 @@ jobs:
           # Base62 e é exatamente o caminho usado em produção (não um atalho).
           ./scripts/sync-env.sh
           # Chaves de teste para PII LGPD
-          echo "CPF_ENC_KEY=$(node -e 'console.log(require("crypto").randomBytes(32).toString("hex"))')" >> .env
-          echo "CPF_HMAC_KEY=$(node -e 'console.log(require("crypto").randomBytes(32).toString("hex"))')" >> .env
+          echo "CPF_ENC_KEY=$(node -e 'console.log(require("crypto").randomBytes(32).toString("base64"))')" >> .env
+          echo "CPF_HMAC_KEY=$(node -e 'console.log(require("crypto").randomBytes(32).toString("base64"))')" >> .env
 
       - name: Subir Infraestrutura Mínima para Pentest (Postgres, PgBouncer & Dashboard)
         run: |
