@@ -1,0 +1,25 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<package xmlns="http://schemas.microsoft.com/packaging/2012/06/nuspec.xsd">
+  <metadata>
+    <id>Microsoft.Extensions.Options.ConfigurationExtensions</id>
+    <version>1.0.0</version>
+    <authors>Microsoft.Extensions.Options.ConfigurationExtensions</authors>
+    <owners>Microsoft.Extensions.Options.ConfigurationExtensions</owners>
+    <requireLicenseAcceptance>true</requireLicenseAcceptance>
+    <licenseUrl>http://www.microsoft.com/web/webpi/eula/net_library_eula_enu.htm</licenseUrl>
+    <projectUrl>http://www.asp.net/</projectUrl>
+    <iconUrl>http://go.microsoft.com/fwlink/?LinkID=288859</iconUrl>
+    <description>Provides additional configuration specific functionality related to Options.</description>
+    <copyright>Copyright © Microsoft Corporation</copyright>
+    <tags>aspnetcore,configuration,options</tags>
+    <serviceable>true</serviceable>
+    <dependencies>
+      <group targetFramework=".NETStandard1.1">
+        <dependency id="Microsoft.Extensions.Configuration.Abstractions" version="1.0.0" />
+        <dependency id="Microsoft.Extensions.Configuration.Binder" version="1.0.0" />
+        <dependency id="Microsoft.Extensions.Options" version="1.0.0" />
+        <dependency id="Microsoft.Extensions.DependencyInjection.Abstractions" version="1.0.0" />
+      </group>
+    </dependencies>
+  </metadata>
+</package>

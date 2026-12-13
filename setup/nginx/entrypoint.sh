@@ -12,7 +12,7 @@ echo "[nginx-entrypoint] Iniciando configuração..."
 # ------------------------------------------------------------------------------
 # VALIDAÇÃO DE VARIÁVEIS OBRIGATÓRIAS
 # ------------------------------------------------------------------------------
-for var in TAILSCALE_HOSTNAME NGINX_CONTAINER_PORT N8N_PORT; do
+for var in TAILSCALE_HOSTNAME NGINX_CONTAINER_PORT N8N_PORT DNS_SUFFIX LITELLM_CONTAINER_PORT LANGFUSE_CONTAINER_PORT; do
   eval "val=\${$var:-}"
   if [ -z "$val" ]; then
     echo "[erro] Variável obrigatória não definida: ${var}" >&2
@@ -66,6 +66,9 @@ cp "${TEMPLATE_PATH}" "${OUTPUT_PATH}"
 sed -i "s|\${TAILSCALE_HOSTNAME}|${TAILSCALE_HOSTNAME}|g" "${OUTPUT_PATH}"
 sed -i "s|\${NGINX_CONTAINER_PORT}|${NGINX_CONTAINER_PORT}|g" "${OUTPUT_PATH}"
 sed -i "s|\${N8N_PORT}|${N8N_PORT}|g" "${OUTPUT_PATH}"
+sed -i "s|\${DNS_SUFFIX}|${DNS_SUFFIX}|g" "${OUTPUT_PATH}"
+sed -i "s|\${LITELLM_CONTAINER_PORT}|${LITELLM_CONTAINER_PORT}|g" "${OUTPUT_PATH}"
+sed -i "s|\${LANGFUSE_CONTAINER_PORT}|${LANGFUSE_CONTAINER_PORT}|g" "${OUTPUT_PATH}"
 sed -i "s|\${NGINX_RATE_LIMIT_LOGIN}|${NGINX_RATE_LIMIT_LOGIN}|g" "${OUTPUT_PATH}"
 sed -i "s|\${NGINX_RATE_LIMIT_API}|${NGINX_RATE_LIMIT_API}|g" "${OUTPUT_PATH}"
 sed -i "s|\${NGINX_RATE_LIMIT_BURST_LOGIN}|${NGINX_RATE_LIMIT_BURST_LOGIN}|g" "${OUTPUT_PATH}"

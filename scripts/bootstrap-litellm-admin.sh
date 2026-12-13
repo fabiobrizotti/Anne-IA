@@ -2,7 +2,8 @@
 # ==============================================================================
 # ANNE-IA — Bootstrap do admin local do LiteLLM (idempotente)
 # ==============================================================================
-# Cria o usuario proxy_admin_viewer `anneia-admin` e define sua senha a partir do .env.
+# Cria o usuario proxy_admin_viewer `anneia-admin` (login por e-mail
+# `admin@anneia.local`) e define sua senha a partir do .env.
 # Necessario antes de manter `disable_env_credential_login: true`, pois a master
 # key deixa de servir para login na UI (continua valida como Bearer da API).
 #
@@ -45,6 +46,7 @@ USER_LIST="$(curl -fsS "${BASE}/user/list" "${AUTH[@]}")" || {
 }
 if ! jq -e '[.users[]? | select(.user_id == "anneia-admin")] | length > 0' <<<"${USER_LIST}" >/dev/null 2>&1; then
   echo "Criando usuario anneia-admin (proxy_admin_viewer)..."
+  # LiteLLM >=1.x rejeita `password` em /user/new (422); a senha e definida via /user/update.
   NEW_PAYLOAD="$(jq -nc '{user_id:"anneia-admin", user_email:"admin@anneia.local", user_role:"proxy_admin_viewer", auto_create_key:false}')"
   if ! curl -fsS -o /dev/null -X POST "${BASE}/user/new" "${AUTH[@]}" -d "${NEW_PAYLOAD}"; then
     echo "[erro] falha em /user/new" >&2
@@ -59,13 +61,27 @@ fi
 if [[ "${CREATED}" -eq 1 || "${FORCE}" -eq 1 ]]; then
   echo "Definindo senha de anneia-admin..."
   UPDATE_PAYLOAD="$(jq -nc --arg uid 'anneia-admin' --arg pw "${ADMIN_PASS}" '{user_id:$uid,password:$pw}')"
-  if ! curl -fsS -o /dev/null -X POST "${BASE}/user/update" "${AUTH[@]}" -d "${UPDATE_PAYLOAD}"; then
+  UPDATE_RESP="$(curl -fsS -X POST "${BASE}/user/update" "${AUTH[@]}" -d "${UPDATE_PAYLOAD}")" || {
     echo "[erro] falha em /user/update (verifique a politica de senha)" >&2
     exit 1
+  }
+  # O endpoint /user/update define `password_reset_required=true` e a UI rejeita
+  # login enquanto isso estiver ativo. Limpa a flag diretamente no DB litellm.
+  POSTGRES_USER="$(get_val POSTGRES_USER)"
+  if [[ -z "${POSTGRES_USER}" ]]; then
+    echo "[erro] POSTGRES_USER ausente no .env; nao foi possivel limpar password_reset_required" >&2
+    exit 1
   fi
+  docker compose -f "${PROJECT_ROOT}/docker-compose.yml" --env-file "${ENV_FILE}" exec -T db-evolution \
+    psql -U "${POSTGRES_USER}" -d litellm -v ON_ERROR_STOP=1 \
+    -c "UPDATE \"LiteLLM_UserTable\" SET password_reset_required=false WHERE user_id='anneia-admin';" >/dev/null || {
+    echo "[erro] falha ao limpar password_reset_required para anneia-admin" >&2
+    exit 1
+  }
+  unset UPDATE_RESP
 else
   echo "Senha preservada (use --force para redefinir a partir do .env)."
 fi
 
-echo "OK — login da UI: anneia-admin / LITELLM_ADMIN_PASSWORD (valor nao exibido)."
+echo "OK — login da UI: admin@anneia.local / LITELLM_ADMIN_PASSWORD (valor nao exibido)."
 unset MASTER_KEY ADMIN_PASS USER_LIST NEW_PAYLOAD UPDATE_PAYLOAD

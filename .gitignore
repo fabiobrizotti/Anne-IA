@@ -72,3 +72,7 @@ backups/
 logs/
 .update.lock
 .update.lock.d/
+
+# .NET Core
+core/**/bin/
+core/**/obj/

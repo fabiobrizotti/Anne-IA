@@ -1,0 +1,18 @@
+<?xml version="1.0"?>
+<package xmlns="http://schemas.microsoft.com/packaging/2011/08/nuspec.xsd">
+  <metadata>
+    <id>System.Text.Json</id>
+    <version>1.0</version>
+    <title>System.Text.Json</title>
+    <authors>Cyril Jandia</authors>
+    <owners>Cyril Jandia</owners>
+    <licenseUrl>https://github.com/ysharplanguage/FastJsonParser/blob/master/LICENSE.md</licenseUrl>
+    <projectUrl>https://github.com/ysharplanguage/FastJsonParser</projectUrl>
+    <requireLicenseAcceptance>false</requireLicenseAcceptance>
+    <description>A minimalistic and fast JSON parser/deserializer, for full .NET</description>
+    <summary>Parses textual JSON data and deserializes it into POCOs as fast as possible. The complete source code fits in a single source file less than 900 SLOC-long. Some comparative benchmark figures are provided at the project home page, along with various JSON test data files (up to several megabytes).</summary>
+    <releaseNotes>Initial release.</releaseNotes>
+    <copyright>Copyright (c) 2013 Cyril Jandia</copyright>
+    <tags>Fast JSON parser deserializer POCO</tags>
+  </metadata>
+</package>

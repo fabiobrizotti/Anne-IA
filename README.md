@@ -1,6 +1,6 @@
 # Anne-IA — Stack Docker (n8n, Evolution API, Postgres/pgvector, Redis, RabbitMQ, LiteLLM, Langfuse, pgAdmin, Dashboard)
 
-**Arquitetura Hardened + Tailscale:** Zero exposição à internet pública. Todos os serviços bindam em `127.0.0.1` na VPS. Acesso via Tailscale mesh VPN (IP `100.x.y.z` ou MagicDNS `http://anneia-vps:porta`).
+**Arquitetura Hardened + Tailscale:** Zero exposição à internet pública. Todos os serviços bindam em `127.0.0.1` na VPS. Acesso via Tailscale mesh VPN: UIs por nome (`http://<servico>.anneia.internal`, ver §2.3) ou portas ofuscadas no IP `100.x.y.z` (diagnóstico interno).
 
 A stack é auto-inicializável a partir de um clone limpo. A pasta `setup/` concentra as configurações de infraestrutura:
 
@@ -21,7 +21,7 @@ Os workflows do n8n não são versionados aqui. Eles vêm de `fabiobrizotti/n8n_
 ## 1. Pré-requisitos
 - Docker Engine com Compose v2 (usuário no grupo `docker`: `sudo usermod -aG docker $USER && newgrp docker`).
 - **Portas ofuscadas (localhost only):** `34567` (n8n), `41283` (Dashboard), `52841` (pgAdmin), `48192` (LiteLLM), `40193` (Langfuse), `39271` (RabbitMQ Management), `5432` (Postgres), `6379` (Redis), `5672` (RabbitMQ AMQP).
-- **Tailscale** na VPS (host): `curl -fsSL https://tailscale.com/install.sh | sh && sudo tailscale up --authkey=... --hostname=anneia-vps`
+- **Tailscale** na VPS (host): `curl -fsSL https://tailscale.com/install.sh | sh && sudo tailscale up --authkey=... --hostname=tcc-server` (o hostname deve casar com `TAILSCALE_HOSTNAME` no `.env`)
 - Conta no GitHub com acesso de leitura (token) ao repositório dos workflows.
 
 ## 2. Instalação
@@ -32,9 +32,10 @@ Os workflows do n8n não são versionados aqui. Eles vêm de `fabiobrizotti/n8n_
 ```bash
 # 1. Instalar Tailscale na VPS (host) - ACESSO PRIVADO VIA MESH VPN
 curl -fsSL https://tailscale.com/install.sh | sh
-sudo tailscale up --authkey=tskey-auth-XXXXXXXXXXXXXXXXXXXX --hostname=anneia-vps
+sudo tailscale up --authkey=tskey-auth-XXXXXXXXXXXXXXXXXXXX --hostname=tcc-server
 # Verificar IP Tailscale: tailscale ip -4  (ex: 100.64.1.23)
-# Opcional: MagicDNS habilitado no admin console -> acesso via http://anneia-vps:41283
+# Preencher TAILSCALE_IP no .env com esse IP antes de subir a stack (ver §2.3)
+# MagicDNS é opcional: as UIs usam o DNS privado do §2.3, não portas ofuscadas
 
 # 2. Firewall UFW - APENAS TAILSCALE UDP + SSH (ZERO PORTAS PÚBLICAS)
 sudo ufw allow 41641/udp   # Tailscale
@@ -113,24 +114,27 @@ docker compose start n8n
 
 ### 2.1 Acesso aos Serviços (Pós-Instalação)
 
-> **Legenda**: Porta Host = porta publicada no `127.0.0.1` (ofuscada, localhost only). Porta Container = porta interna do serviço. Acesso via Tailscale usa a **Porta Host** no IP `100.x.y.z` ou MagicDNS `anneia-vps`.
+> **Legenda**: Porta Host = porta publicada no `127.0.0.1` (ofuscada, localhost only; uso restrito a diagnóstico). Porta Container = porta interna do serviço. Para usar as UIs, prefira os nomes da coluna "Via Nginx" (configuração em §2.3).
 
-| Serviço | Porta Host | Porta Container | Local (localhost) | Via Nginx na tailnet (`:80`) |
-|---------|------------|-----------------|-------------------|------------------------------|
-| Dashboard | 41283 | 3000 | `http://127.0.0.1:41283` | `http://anneia-vps/` |
-| n8n | 34567 | 34567 | `http://127.0.0.1:34567` | `http://anneia-vps/n8n/` |
-| pgAdmin | 52841 | 80 | `http://127.0.0.1:52841` | `http://anneia-vps/pgadmin/` |
-| LiteLLM | 48192 | 4000 | `http://127.0.0.1:48192/v1` | — (gateway OpenAI-compatible, sem UI) |
-| Langfuse | 40193 | 3000 | `http://127.0.0.1:40193` | — (primeiro login cria o projeto) |
-| RabbitMQ Mgmt | 39271 | 15672 | `http://127.0.0.1:39271` | `http://anneia-vps/rabbitmq/` |
+| Serviço | Porta Host (diagnóstico) | Porta Container | Local (localhost) | Via Nginx na tailnet (`:80`) |
+|---------|--------------------------|-----------------|-------------------|------------------------------|
+| Dashboard | 41283 | 3000 | `http://127.0.0.1:41283` | `http://tcc-server/` |
+| n8n | 34567 | 34567 | `http://127.0.0.1:34567` | `http://tcc-server/n8n/` |
+| anne-core | — (sem bind no host) | 8080 | `http://anne-core:8080/health` (redes Docker) | — |
+| pgAdmin | 52841 | 80 | `http://127.0.0.1:52841` | `http://tcc-server/pgadmin/` |
+| LiteLLM UI | 48192 | 4000 | `http://127.0.0.1:48192/ui/` | `http://litellm.anneia.internal/` |
+| Langfuse | 40193 | 3000 | `http://127.0.0.1:40193` (legado, sem login) | `http://langfuse.anneia.internal/` |
+| MinIO Console | — (sem bind no host) | 9001 | `http://minio:9001` (redes Docker) | `http://minio.anneia.internal/` |
+| Evolution Manager | — (sem bind no host) | 8080 | `http://evolution-api:8080/manager/` (redes Docker) | `http://evolution.anneia.internal/` |
+| RabbitMQ Mgmt | 39271 | 15672 | `http://127.0.0.1:39271` | `http://tcc-server/rabbitmq/` |
 | PostgreSQL | 5432 | 5432 | `psql -h 127.0.0.1 -p 5432` | — |
 | PgBouncer | 6432 | 6432 | `psql -h 127.0.0.1 -p 6432` | — |
 | Redis | 6379 | 6379 | `redis-cli -h 127.0.0.1 -p 6379` | — |
 | Redis n8n Queue | 6380 | 6379 | `redis-cli -h 127.0.0.1 -p 6380` | — |
-| Nginx (HTTP) | 80 | 8080 | `http://127.0.0.1:80` | `http://anneia-vps/` |
+| Nginx (HTTP) | 80 | 8080 | `http://127.0.0.1:80` | `http://tcc-server/` |
 
-> **Host header:** o `server_name` do Nginx casa com `TAILSCALE_HOSTNAME`. Testes locais por `127.0.0.1` exigem `-H "Host: ${TAILSCALE_HOSTNAME}"`; hosts desconhecidos são fechados com `444`.
-> **Evolution API:** Imagem `evoapicloud/evolution-api:${EVOLUTION_API_VERSION}` (v2.3.8 — corrige `stream errored out` do Baileys sem exigir novo scan). Não exposta no host. Acesso interno via `http://evolution-api:8080` (usado pelo Dashboard e n8n). Por isso `CORS_ORIGIN=*`: a Evolution rejeita requisição **sem** header `Origin` com `500 Not allowed by CORS`, e chamadas server-side (node `n8n-nodes-evolution-api`, scripts) não enviam `Origin`. A proteção real é o `AUTHENTICATION_API_KEY` + ausência de porta publicada/rota no Nginx — se algum dia expor a API, volte para allow-list e injete `Origin` nos chamadores (o Dashboard já faz em `evolutionFetch()`).
+> **Host header:** o `server_name` do host legado casa com `TAILSCALE_HOSTNAME` (`tcc-server`); cada subdomínio casa com `DNS_SUFFIX`. Testes locais por `127.0.0.1` exigem `-H "Host: <nome>"`; hosts desconhecidos são fechados com `444`. Use `./tests/test_ui_subdomains.sh` para validar sem depender da tailnet.
+> **Evolution API:** Imagem `evoapicloud/evolution-api:${EVOLUTION_API_VERSION}` (v2.3.8 — corrige `stream errored out` do Baileys sem exigir novo scan). Não exposta no host. Acesso interno via `http://evolution-api:8080` (usado pelo Dashboard e n8n); a **Manager UI** agora é servida por `http://evolution.anneia.internal/` via Nginx, sem porta publicada. Por isso `CORS_ORIGIN=*`: a Evolution rejeita requisição **sem** header `Origin` com `500 Not allowed by CORS`, e chamadas server-side (node `n8n-nodes-evolution-api`, scripts) não enviam `Origin`. O subdomínio **não é somente a SPA**: o Manager guarda `API_URL`/token no navegador e precisa chamar os endpoints da API (por exemplo `/instance/fetchInstances`) no mesmo host. A proteção é a tailnet + `AUTHENTICATION_API_KEY` (chamada sem apikey responde `401`); não há bind de porta da API no host. Se algum dia expor a API fora da tailnet, volte para allow-list e injete `Origin` nos chamadores (o Dashboard já faz em `evolutionFetch()`).
 > **PgBouncer:** Pool de conexões Postgres (transaction mode). Dashboard e Evolution API conectam aqui; pgAdmin/pg_dump direto no Postgres.
 > **Nginx:** Reverse proxy HTTP only (sem TLS — WireGuard do Tailscale já criptografa). Bind no IP Tailscale da VPS.
 
@@ -146,6 +150,11 @@ docker compose start n8n
 | `/n8n/` | `n8n:34567` | WebSocket do editor (`/rest/push`), `limit_conn` 30, **sem `limit_req` por design** |
 | `/pgadmin/` | `pgadmin:80` | `X-Script-Name: /pgadmin` (gera links com o prefixo) |
 | `/rabbitmq/` | `rabbitmq:15672` | casa com `management.path_prefix = /rabbitmq` |
+| host `litellm.anneia.internal` | `litellm:4000` | `limit_conn` 30 + auth da UI, sem `limit_req` (assets em paralelo) |
+| host `langfuse.anneia.internal` | `langfuse-web:3000` | `limit_conn` 30 + login do Langfuse, sem `limit_req` |
+| host `minio.anneia.internal` | `minio:9001` (Console) | `limit_conn` 30 + auth do MinIO, sem `limit_req` |
+| host `evolution.anneia.internal` | `evolution-api:8080` | `limit_conn` 30 + `AUTHENTICATION_API_KEY`, sem `limit_req` |
+| `clickhouse.anneia.internal` | — | sem rota: `/play` executa SQL/DDL arbitrário, conexão fechada |
 | `*` (host desconhecido) | — | `return 444` (conexão fechada) |
 
 - **Rate limit / body size** vêm do `.env` (`NGINX_RATE_LIMIT_*`, `NGINX_CLIENT_MAX_BODY_SIZE*`); o entrypoint substitui no template com `sed` (sem `envsubst`).
@@ -155,7 +164,7 @@ docker compose start n8n
 - **Trust proxy**: `NGINX_TRUST_PROXY_IP` é preenchido pelo `scripts/update.sh` com o IP real do container Nginx na rede `frontend` (log de auditoria do Dashboard registra o IP do cliente, não o do proxy).
 - **DNS de upstream**: `resolver 127.0.0.11 valid=10s ipv6=off` + `zone`/`resolve` em todos os upstreams (Nginx ≥ 1.27.3). O proxy reaplica o IP do backend em até 10s após recriação do container — sem isso o IP ficava congelado no boot e o serviço recriado respondia `502` até `docker compose restart nginx`.
 - **Keepalive de upstream**: `proxy_http_version 1.1` + `Connection` vazio (map `$http_upgrade` → `''`) fazem os blocos `upstream { keepalive N }` valerem de fato — com `Connection: close` cada request abria uma conexão TCP nova. Verificado contando conexões `ESTABLISHED` com `docker exec nginx netstat -tn`.
-- **Testes de fumaça**: `./tests/test_proxy_smoke.sh` valida healthcheck, rate limits, `client_max_body_size`, host desconhecido, n8n (health, WebSocket e DNS dinâmico do upstream), PgBouncer e reconexão do Dashboard após restart do pooler.
+- **Testes de fumaça**: `./tests/test_proxy_smoke.sh` valida healthcheck, rate limits, `client_max_body_size`, host desconhecido, n8n (health, WebSocket e DNS dinâmico do upstream), PgBouncer e reconexão do Dashboard após restart do pooler. `./tests/test_ui_subdomains.sh` cobre os subdomínios e a preservação das rotas antigas com `Host:` forçado, sem depender da tailnet.
 
 **PgBouncer** (`setup/pgbouncer/`, `auth_type=plain` com `userlist.txt` gerado no boot):
 
@@ -170,6 +179,23 @@ docker compose start n8n
 - O container roda como UID 70 (`postgres`): `/run/pgbouncer` é `tmpfs` com `mode=1777` — sem isso o entrypoint não consegue escrever `userlist.txt` (erro `Permission denied`, container em restart loop).
 - `setup/pgbouncer/userlist.txt` não é versionado (está no `.gitignore`): o arquivo é gerado no boot. Instalações que já usaram a versão antiga devem rotacionar `POSTGRES_PASSWORD`, `PGBOUNCER_PASSWORD` e `PGBOUNCER_ADMIN_PASSWORD` no `.env` (e os pares `CHAVE_*`), depois reaplicar com `./scripts/update.sh`.
 - Evolution API usa `?pgbouncer=true` na URI (obrigatório para o Prisma em transaction mode).
+
+### 2.3 DNS privado (CoreDNS + split DNS do Tailscale)
+
+As UIs são acessadas por nome, não por porta. O CoreDNS (`setup/coredns/Corefile`, imagem `coredns/coredns:${COREDNS_VERSION}`) roda no host com bind no IP da tailnet e publica somente quatro nomes: `langfuse.anneia.internal`, `litellm.anneia.internal`, `minio.anneia.internal` e `evolution.anneia.internal`. Todos apontam para `TAILSCALE_IP`, onde o Nginx recebe a conexão na porta 80 e entrega cada host ao seu upstream. Os A records vêm de `extra_hosts` no Compose (a imagem oficial do CoreDNS não tem shell para gerar um Corefile por template).
+
+**Configuração manual obrigatória no admin do Tailscale** (fora do repositório):
+
+1. Rode `tailscale ip -4` na VPS e preencha `TAILSCALE_IP` no `.env` com esse valor. `TAILSCALE_HOSTNAME` deve casar com o `--hostname` usado no `tailscale up`.
+2. Em *DNS → Nameservers → Add nameserver*, informe **o IP Tailscale da VPS**, marcando como **restricted ao domínio `anneia.internal`**. **Não** marque como substituto do DNS global: o CoreDNS encaminha outras consultas ao resolver do Docker, mas o Tailscale só deve enviar o sufixo privado para ele.
+3. Trocar o IP da VPS (ou reinstalar a tailnet) exige atualizar o `TAILSCALE_IP` no `.env` **e** o nameserver no painel. Recrie os containers (`docker compose up -d --force-recreate coredns nginx`) após a mudança.
+
+- `DNS_SUFFIX` no `.env` define o sufixo. Trocar o sufixo exige três ajustes: `.env`, nameserver restrito no painel e `LANGFUSE_NEXTAUTH_URL` (valor literal, lido via `env_file`). `MINIO_BROWSER_REDIRECT_URL` usa `http://minio.${DNS_SUFFIX}` direto no Compose e acompanha a variável automaticamente — confira o redirect após a troca. `.local` **não** foi usado por conflito com mDNS/Bonjour.
+- As URLs são `http://` porque o TLS já termina no WireGuard do Tailscale; não há certificado nesta fase. Se precisar HTTPS próprio, termine no host, não no container.
+- `clickhouse.anneia.internal/play` fica **fora** do proxy: o Play executa SQL/DDL arbitrário. O ClickHouse permanece apenas em `data_net`.
+- O Langfuse usa `NEXTAUTH_URL=http://langfuse.anneia.internal/api/auth`. O acesso legado por `http://127.0.0.1:40193` carrega a UI, mas **não suporta login** (cookie de sessão amarrado à URL canônica).
+- O container MinIO foi anexado também à `public_net` para o Nginx alcançar o Console (`:9001`); **não existe rota Nginx nem bind de host para a API S3 (`:9000`)**, que permanece sem exposição por subdomínio. O Nginx **nunca** entra em `data_net`; a presença do MinIO em `public_net` é L3 e não implica exposição HTTP da S3.
+
 ## 3. Gestão e Sincronização de Ambiente (.env)
 A infraestrutura utiliza o `.env.example` como fonte única da verdade estrutural (schema).
 
@@ -185,7 +211,7 @@ A infraestrutura utiliza o `.env.example` como fonte única da verdade estrutura
 - `POSTGRES_PASSWORD`: Senha do PostgreSQL (sincronizada em `CHAVE_POSTGRES_PASSWORD`).
 - `REDIS_PASSWORD`: Senha do Redis (sincronizada em `CHAVE_REDIS_PASSWORD`).
 - `LITELLM_MASTER_KEY`: Master key do gateway (gerada pelo `scripts/generate-passwords.sh`); o Compose a injeta no Dashboard como `LITELLM_API_KEY`, sem expor a chave ao navegador. **Não serve mais para login na UI** do LiteLLM.
-- `LITELLM_ADMIN_PASSWORD`: senha do usuário local `anneia-admin` (`proxy_admin_viewer`, e-mail `admin@anneia.local`), gerada em Base62 + `!` para satisfazer a política do LiteLLM. Após subir a stack, rode `./scripts/bootstrap-litellm-admin.sh` (idempotente; `--force` redefine a senha) antes de manter `disable_env_credential_login: true` em `setup/litellm/config.yaml`.
+- `LITELLM_ADMIN_PASSWORD`: senha do usuário local `anneia-admin` (`proxy_admin_viewer`, e-mail `admin@anneia.local`), gerada em Base62 + `!` para satisfazer a política do LiteLLM. Após subir a stack, rode `./scripts/bootstrap-litellm-admin.sh` (idempotente; `--force` redefine a senha) antes de manter `disable_env_credential_login: true` em `setup/litellm/config.yaml`. O login da UI usa **e-mail** `admin@anneia.local` + `LITELLM_ADMIN_PASSWORD` (o LiteLLM autentica por `user_email`).
 - `OPENROUTER_API_KEY`: Credencial do provedor usada pelo LiteLLM; entra apenas no `.env`, nunca no `config.yaml`.
 - `LANGFUSE_PUBLIC_KEY` / `LANGFUSE_SECRET_KEY`: Chaves do projeto criadas no primeiro login no Langfuse; aponte o LiteLLM para elas e recrie o container após preenchê-las.
 - `N8N_ENCRYPTION_KEY`: Chave para criptografia de credenciais internas do n8n.
@@ -212,21 +238,21 @@ O LiteLLM é o gateway OpenAI-compatible usado pelo Dashboard (catálogo e teste
 
 - **Endpoint interno (Dashboard)**: `http://litellm:4000/v1` (`LITELLM_URL`). O Compose injeta a master key de `LITELLM_MASTER_KEY` em `LITELLM_API_KEY`; `config.yaml` não contém segredos.
 - **URLs derivadas são literais**: o Compose não expande `${...}` dentro de valores lidos do `.env`. `LITELLM_URL`, `LANGFUSE_HOST`, `LANGFUSE_NEXTAUTH_URL` e `LANGFUSE_S3_EVENT_UPLOAD_ENDPOINT` usam portas fixas no texto (ex.: `http://langfuse-web:3000`); um placeholder aninhado vira `$${...}` e derruba o boot do Langfuse (`NEXTAUTH_URL` inválido). `tests/test_gateway_env.sh` barra regressões.
-- **Login da UI do LiteLLM**: `general_settings.disable_env_credential_login: true` remove o aviso "Environment-credential login is enabled". Use `anneia-admin` / `LITELLM_ADMIN_PASSWORD`; a master key continua válida apenas como Bearer da API. Em deploy limpo, rode `./scripts/bootstrap-litellm-admin.sh` logo após o primeiro `up` (a API aceita a master key como Bearer mesmo com o fallback de UI desativado).
+- **Login da UI do LiteLLM**: `general_settings.disable_env_credential_login: true` remove o aviso "Environment-credential login is enabled". Use `admin@anneia.local` / `LITELLM_ADMIN_PASSWORD` (login por e-mail; a master key continua válida apenas como Bearer da API). Em deploy limpo, rode `./scripts/bootstrap-litellm-admin.sh` logo após o primeiro `up` (a API aceita a master key como Bearer mesmo com o fallback de UI desativado). Se o login falhar após redefinir senha, o script também limpa `password_reset_required` do usuário no DB `litellm`.
 - **Custeio por cliente (Dashboard)**: `LITELLM_DATABASE_URL` deriva de `CHAVE_PGBOUNCER_PASSWORD` e lê `LiteLLM_SpendLogs` via `pgbouncer` (db `litellm`).
 - **Fail-closed do financeiro**: `/api/v1/financeiro` retorna `503` se o banco `litellm` estiver indisponível.
 - **Endpoint no host (Strix/CLI)**: `http://127.0.0.1:${LITELLM_PORT}/v1` (OpenAI-compatible). Use uma chave virtual do LiteLLM em `LLM_API_KEY`/`Authorization: Bearer ...`; a master key fica restrita ao Dashboard dentro do container.
 - **Modelos**: IDs `openrouter/<provider>/<model>` são gerenciados na aba **Modelos de IA** do Dashboard (`precos_modelos` é a SSOT) e replicados por API para LiteLLM e Langfuse; não editar modelos nas UIs desses serviços. `OPENROUTER_API_KEY` entra somente pelo `.env`. A chave de teste do Dashboard usa esse mesmo endpoint.
-- **Langfuse v4**: UI em `http://127.0.0.1:${LANGFUSE_PORT}` (web + worker + ClickHouse 25.12 + MinIO + Redis). No primeiro login, crie o projeto e copie `pk-lf-*`/`sk-lf-*` para `LANGFUSE_PUBLIC_KEY`/`LANGFUSE_SECRET_KEY` no `.env`; depois rode `docker compose up -d --force-recreate litellm langfuse-web langfuse-worker` para o gateway passar a publicar spans.
+- **Langfuse v4**: UI canônica em `http://langfuse.anneia.internal/` (web + worker + ClickHouse 25.12 + MinIO + Redis). No primeiro login, crie o projeto e copie `pk-lf-*`/`sk-lf-*` para `LANGFUSE_PUBLIC_KEY`/`LANGFUSE_SECRET_KEY` no `.env`; depois rode `docker compose up -d --force-recreate litellm langfuse-web langfuse-worker` para o gateway passar a publicar spans. Acesso direto por `http://127.0.0.1:${LANGFUSE_PORT}` é legado e não permite login.
 - **Portas internas do Langfuse**: o Compose fixa `PORT=${LANGFUSE_CONTAINER_PORT}` no `langfuse-web` e `PORT=${LANGFUSE_WORKER_CONTAINER_PORT}` no `langfuse-worker`. Isso impede que um `PORT` genérico deixado no `.env` por um serviço legado removido seja injetado via `env_file` e derrube os healthchecks `/api/public/health` e `/api/health`. O `HOSTNAME=0.0.0.0` também é fixado no Compose: sem ele o Next.js escuta só no IP do container e o healthcheck em `127.0.0.1` falha.
 - **Observabilidade**: preset `langfuse_otel` com `LITELLM_OTEL_V2=true` e `LITELLM_OTEL_LANGFUSE_SPAN_SCOPE=llm_only`. `OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT=NO_CONTENT` registra modelo, tokens, custo e latência **sem** prompt/resposta; mudar para `SPAN_ONLY` exige avaliação LGPD prévia. Os `postgres.select LiteLLM_*` impressos no stdout são spans OpenTelemetry informativos (`status: UNSET`), não erros: `OTEL_EXPORTER` não está definido e o padrão é `console`, enquanto `llm_only` envia ao Langfuse somente spans de modelo — os spans de banco ficam no console. Para silenciá-los é preciso redirecionar o exporter global (`OTEL_EXPORTER=otlp_http` + `OTEL_ENDPOINT` de um collector) ou desligar `LITELLM_OTEL_V2`; avaliar o impacto na telemetria antes.
 - **Agente → Langfuse (opcional)**: configurar *Observability → Broadcast* na conta OpenRouter apontando para o Langfuse. É uma decisão externa ao repositório; não há código para isso.
-- **Nginx**: não há rota proxy para LiteLLM/Langfuse; o `depends_on` usa `condition: service_started` apenas para ordem de boot. O health do Langfuse depende de Postgres/ClickHouse/MinIO/Redis prontos e do bind em `0.0.0.0` nas portas internas — não do primeiro login na UI.
+- **Nginx**: LiteLLM, Langfuse, Console do MinIO e Evolution Manager passaram a ter rota própria por subdomínio (§2.2/§2.3); o `depends_on` usa `condition: service_started` apenas para ordem de boot. O health do Langfuse depende de Postgres/ClickHouse/MinIO/Redis prontos e do bind em `0.0.0.0` nas portas internas — não do primeiro login na UI. A Manager da Evolution é servida por `http://evolution.anneia.internal/`; a justificativa de `CORS_ORIGIN=*` continua restrita às chamadas server-side à API, que segue sem rota própria.
 - **Versões**: `LITELLM_VERSION=lts` foi escolhido explicitamente, mas é tag móvel — revisar e pinar até **2026-12-02**. O repositório `minio/minio` foi removido do Docker Hub; o compose usa a imagem Chainguard oficial do Langfuse (`MINIO_IMAGE`) fixada por digest em `MINIO_VERSION`.
 
 ## 6. Painel Web PostgreSQL (pgAdmin 4)
 O pgAdmin 4 oferece interface gráfica para gerenciar esquemas, tabelas e vetores (pgvector) no PostgreSQL:
-- **Acesso Web**: `http://127.0.0.1:52841` (host local) ou `http://anneia-vps/pgadmin/` via Nginx (o header `X-Script-Name` mantém os links sob o prefixo).
+- **Acesso Web**: `http://127.0.0.1:52841` (host local) ou `http://tcc-server/pgadmin/` via Nginx (o header `X-Script-Name` mantém os links sob o prefixo).
 - **Autenticação**:
   - Usuário: `PGADMIN_DEFAULT_EMAIL` (padrão: `admin@anne.ia`).
   - Senha: `PGADMIN_DEFAULT_PASSWORD` (gerada automaticamente no `.env`).
