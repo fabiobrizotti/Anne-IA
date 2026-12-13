@@ -142,6 +142,44 @@ if python3 -c 'import json,sys; d=json.load(sys.stdin); m=int(d["services"]["lan
 else
   bad "Langfuse web com memória insuficiente (< 1536m)"
 fi
+
+# Regressão: PORT e HOSTNAME genéricos deixados no .env por serviço removido
+# (9Router) são injetados via env_file em todos os containers. Para reproduzir
+# o vazamento real, o .env poluído fica no diretório apontado por
+# --project-directory: é esse arquivo que `env_file: .env` consome.
+# PORT=20000 derrubava os healthchecks; sem HOSTNAME=0.0.0.0 o Next.js escuta
+# apenas no IP do container e o healthcheck em 127.0.0.1 recusa conexão.
+TMP_POLLUTED_DIR="${TMP_DIR}/polluted-env"
+mkdir -p "${TMP_POLLUTED_DIR}"
+cp "${TMP_ENV}" "${TMP_POLLUTED_DIR}/.env"
+printf '\nPORT=20000\nHOSTNAME=container-id\nCOMPOSE_LEAK_PROBE=env_file_ok\n' >> "${TMP_POLLUTED_DIR}/.env"
+POLLUTED_COMPOSE_JSON="$(
+  docker compose --project-directory "${TMP_POLLUTED_DIR}" --env-file "${TMP_POLLUTED_DIR}/.env" \
+    -f "${PROJECT_ROOT}/docker-compose.yml" config --format json 2> "${TMP_DIR}/polluted-compose.err"
+)" || { bad "docker compose config (env_file poluído) falhou"; head -20 "${TMP_DIR}/polluted-compose.err"; exit 1; }
+
+# Prova de que o guard leu o env_file e não apenas a interpolação de variáveis.
+probe="$(
+  python3 -c 'import json,sys; d=json.load(sys.stdin); print(d["services"]["langfuse-web"]["environment"].get("COMPOSE_LEAK_PROBE", ""))' \
+    <<< "${POLLUTED_COMPOSE_JSON}"
+)"
+assert_eq "Guard lê o env_file real (não só interpolação)" 'env_file_ok' "${probe}"
+
+for pair in 'langfuse-web:LANGFUSE_CONTAINER_PORT' 'langfuse-worker:LANGFUSE_WORKER_CONTAINER_PORT'; do
+  svc="${pair%%:*}"
+  var="${pair##*:}"
+  resolved_port="$(
+    python3 -c 'import json,sys; d=json.load(sys.stdin); print(d["services"][sys.argv[1]]["environment"].get("PORT", ""))' \
+      "${svc}" <<< "${POLLUTED_COMPOSE_JSON}"
+  )"
+  assert_eq "PORT de ${svc} ignorando .env poluído" "$(get_val "${var}" "${TMP_ENV}")" "${resolved_port}"
+  resolved_hostname="$(
+    python3 -c 'import json,sys; d=json.load(sys.stdin); print(d["services"][sys.argv[1]]["environment"].get("HOSTNAME", ""))' \
+      "${svc}" <<< "${POLLUTED_COMPOSE_JSON}"
+  )"
+  assert_eq "HOSTNAME de ${svc} forçado para 0.0.0.0" '0.0.0.0' "${resolved_hostname}"
+done
+
 assert_file_has "LITELLM_URL resolvido no compose" 'LITELLM_URL: http://litellm:4000/v1' "${TMP_DIR}/compose.config"
 # Compara sem imprimir a master key (mesmo em caso de falha).
 expected_master="$(get_val LITELLM_MASTER_KEY)"

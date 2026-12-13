@@ -1,0 +1,16 @@
+# ============================================================================
+# COREDNS — DNS privado da tailnet (somente nomes injetados pelo Compose)
+# ============================================================================
+# Os A records vêm de `extra_hosts` no docker-compose.yml: o Docker grava os
+# nomes no /etc/hosts do container e o plugin hosts os publica em UDP/TCP 53.
+# A imagem oficial não tem shell, por isso não há template/entrypoint aqui.
+.:53 {
+    errors
+    health
+    ready
+    hosts /etc/hosts {
+        fallthrough
+    }
+    forward . 127.0.0.11
+    cache 30
+}

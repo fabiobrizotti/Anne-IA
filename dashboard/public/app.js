@@ -8,10 +8,14 @@
   let currentSettingsInstanceId = null;
   let currentFichaInstanceId = null;
   let pollStatusTimer = null;
+  let pairingTimer = null;
+  let pairingExpiresAt = '';
   let currentFinancePeriod = 'mes_atual';
   let financeData = null;
   let financeDailyTableView = false;
   let activePageTab = 'tab-instancias';
+  let metricsPollTimer = null;
+  let metricsInFlight = false;
 
   // Elementos do DOM
   const elements = {
@@ -75,6 +79,7 @@
     btnReconnectRestart: document.getElementById('btn-reconnect-restart'),
     pairingResultBox: document.getElementById('pairing-result-box'),
     pairingCodeDisplay: document.getElementById('pairing-code-display'),
+    pairingExpiry: document.getElementById('pairing-expiry'),
     btnCopyPairing: document.getElementById('btn-copy-pairing'),
     qrcodeContainer: document.getElementById('qrcode-container'),
     btnRefreshQrcode: document.getElementById('btn-refresh-qrcode'),
@@ -219,6 +224,19 @@
 
     // Atalho na Ficha
     btnFichaViewRag: document.getElementById('btn-ficha-view-rag'),
+
+    // Aba Desempenho (VPS)
+    kpiCpu: document.getElementById('kpi-cpu'),
+    kpiCpuBar: document.getElementById('kpi-cpu-bar'),
+    kpiCpuDetail: document.getElementById('kpi-cpu-detail'),
+    kpiRam: document.getElementById('kpi-ram'),
+    kpiRamBar: document.getElementById('kpi-ram-bar'),
+    kpiRamDetail: document.getElementById('kpi-ram-detail'),
+    kpiDisco: document.getElementById('kpi-disco'),
+    kpiDiscoBar: document.getElementById('kpi-disco-bar'),
+    kpiDiscoDetail: document.getElementById('kpi-disco-detail'),
+    metricsUpdated: document.getElementById('metrics-updated'),
+    metricsSource: document.getElementById('metrics-source'),
 
     // ===== NOVOS: Elementos da Aba Logs =====
     logStatCritical: document.getElementById('log-stat-critical'),
@@ -380,7 +398,10 @@
 
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
-      throw new Error(data.error || 'Erro na requisição');
+      const err = new Error(data.error || 'Erro na requisição');
+      err.status = res.status;
+      err.data = data;
+      throw err;
     }
     return data;
   }
@@ -706,10 +727,23 @@
   // CONEXÃO WHATSAPP (PAIRING CODE & QR CODE)
   // ---------------------------------------------------------------------------
 
+  function encerrarValidadePairing() {
+    if (pairingTimer) {
+      clearInterval(pairingTimer);
+      pairingTimer = null;
+    }
+    pairingExpiresAt = '';
+    elements.pairingExpiry.textContent = '';
+    elements.btnRequestPairing.disabled = false;
+    elements.btnRequestPairing.textContent = 'Gerar Código';
+    elements.pairingResultBox.classList.add('hidden');
+  }
+
   function openConnectModal(instanceId, phoneOverride) {
     const inst = instances.find(i => i.id === instanceId);
     currentConnectInstanceId = instanceId;
 
+    encerrarValidadePairing();
     elements.connectSubtitle.textContent = inst ? `${inst.nome} (${inst.id})` : instanceId;
     const phoneToUse = phoneOverride !== undefined ? phoneOverride : (inst && inst.telefone ? inst.telefone : '');
     elements.pairingNumber.value = phoneToUse ? phoneToUse.replace(/\D/g, '') : '';
@@ -767,17 +801,36 @@
     try {
       const res = await api(`/api/v1/instances/${encodeURIComponent(currentConnectInstanceId)}/connect?number=${cleanNumber}`);
       if (res.data?.pairingCode) {
+        if (pairingTimer) clearInterval(pairingTimer);
+        pairingExpiresAt = res.data.expiresAt || '';
+        const horaExpiracao = Number.isFinite(Number(pairingExpiresAt))
+          ? new Date(Number(pairingExpiresAt)).toLocaleTimeString('pt-BR')
+          : '';
+        let restanteMs = Math.max(0, Number(res.data.validade_ms) || 0);
+        const atualizarValidade = () => {
+          const segundos = Math.ceil(restanteMs / 1000);
+          const texto = `Código válido por ${segundos}s`;
+          elements.btnRequestPairing.textContent = texto;
+          elements.pairingExpiry.textContent = horaExpiracao ? `${texto} (até ${horaExpiracao})` : texto;
+          if (restanteMs <= 0) {
+            encerrarValidadePairing();
+            return;
+          }
+          restanteMs -= 1000;
+        };
+
         elements.pairingCodeDisplay.textContent = res.data.pairingCode;
         elements.pairingResultBox.classList.remove('hidden');
+        if (restanteMs > 0) pairingTimer = setInterval(atualizarValidade, 1000);
+        atualizarValidade();
         showToast('Código de pareamento gerado!');
       } else {
-        throw new Error(res.error || 'Código não retornado a tempo pelo WhatsApp. Clique em "Reiniciar" e tente novamente.');
+        throw new Error(res.error || 'O WhatsApp não retornou o código a tempo. Clique em "Reiniciar" e tente novamente.');
       }
     } catch (err) {
-      showToast(`Falha ao gerar código: ${err.message}`, 'error');
+      showToast(`Não foi possível gerar o código: ${err.message}`, 'error');
     } finally {
-      elements.btnRequestPairing.disabled = false;
-      elements.btnRequestPairing.textContent = 'Gerar Código';
+      if (!pairingTimer) encerrarValidadePairing();
     }
   });
 
@@ -786,6 +839,7 @@
     elements.btnReconnectRestart.addEventListener('click', async () => {
       if (!currentConnectInstanceId) return;
 
+      encerrarValidadePairing();
       elements.btnReconnectRestart.disabled = true;
       elements.btnReconnectRestart.textContent = 'Reiniciando...';
       elements.pairingResultBox.classList.add('hidden');
@@ -875,6 +929,7 @@
         updateConnectionStatus(res.state);
 
         if (res.state === 'open') {
+          encerrarValidadePairing();
           showToast('WhatsApp conectado com sucesso!');
           stopStatusPolling();
           await loadInstances();
@@ -3028,6 +3083,145 @@
   }
 
   // ============================================================================
+  // ABA DESEMPENHO DA VPS
+  // ============================================================================
+
+  function formatBytes(bytes) {
+    if (!Number.isFinite(bytes) || bytes < 0) return '--';
+    const units = ['B', 'KB', 'MB', 'GB', 'TB'];
+    let value = bytes;
+    let unitIndex = 0;
+    while (value >= 1024 && unitIndex < units.length - 1) {
+      value /= 1024;
+      unitIndex += 1;
+    }
+    const decimals = value >= 100 || unitIndex === 0 ? 0 : 1;
+    return `${value.toFixed(decimals)} ${units[unitIndex]}`;
+  }
+
+  function setMetricUnavailable(barEl, valueEl, detailEl, detailText) {
+    const text = detailText || 'Indisponível';
+    if (valueEl) valueEl.textContent = '--';
+    if (detailEl) detailEl.textContent = text;
+    if (barEl) {
+      barEl.value = 0;
+      barEl.removeAttribute('aria-valuenow');
+      barEl.setAttribute('aria-valuetext', text);
+    }
+  }
+
+  function setMetricValue(barEl, valueEl, detailEl, percentual, detailText) {
+    const pct = Number.isFinite(percentual) ? Math.min(100, Math.max(0, percentual)) : null;
+    if (pct === null) {
+      setMetricUnavailable(barEl, valueEl, detailEl, detailText || 'Indisponível');
+      return;
+    }
+    const pctText = `${pct.toFixed(1)}%`;
+    if (valueEl) valueEl.textContent = pctText;
+    if (detailEl) detailEl.textContent = detailText || '';
+    if (barEl) {
+      barEl.value = pct;
+      barEl.setAttribute('aria-valuenow', pct.toFixed(1));
+      barEl.setAttribute('aria-valuetext', `${pctText}${detailText ? `. ${detailText}` : ''}`);
+    }
+  }
+
+  function setMetricsSource(fonte, motivo) {
+    if (!elements.metricsSource) return;
+    if (fonte === 'cgroup-v2-host') {
+      elements.metricsSource.textContent = 'Fonte: coleta do servidor (cgroup v2 / host).';
+      return;
+    }
+    if (fonte === 'indisponivel') {
+      const detalhe = typeof motivo === 'string' && motivo.trim() ? ` Motivo: ${motivo.trim()}` : '';
+      elements.metricsSource.textContent = `Fonte: indisponível.${detalhe}`;
+      return;
+    }
+    elements.metricsSource.textContent = 'Fonte: aguardando coleta.';
+  }
+
+  function renderMetricsUnavailable(motivo, statusText) {
+    const detalhe = typeof motivo === 'string' && motivo.trim() ? motivo.trim() : 'Indisponível';
+    setMetricUnavailable(elements.kpiCpuBar, elements.kpiCpu, elements.kpiCpuDetail, detalhe);
+    setMetricUnavailable(elements.kpiRamBar, elements.kpiRam, elements.kpiRamDetail, detalhe);
+    setMetricUnavailable(elements.kpiDiscoBar, elements.kpiDisco, elements.kpiDiscoDetail, detalhe);
+    setMetricsSource('indisponivel', detalhe);
+    if (elements.metricsUpdated) {
+      elements.metricsUpdated.textContent = statusText || `Coleta indisponível: ${detalhe}`;
+    }
+  }
+
+  function renderMetricsData(data) {
+    const cpu = data && data.cpu ? data.cpu : null;
+    const memoria = data && data.memoria ? data.memoria : null;
+    const disco = data && data.disco ? data.disco : null;
+
+    const cpuPct = cpu && Number.isFinite(cpu.percentual) ? cpu.percentual : null;
+    const cpuDetail = cpu && Number.isFinite(cpu.nucleos) ? `${cpu.nucleos} núcleo(s)` : '';
+    setMetricValue(elements.kpiCpuBar, elements.kpiCpu, elements.kpiCpuDetail, cpuPct, cpuDetail || 'Detalhe indisponível');
+
+    const ramPct = memoria && Number.isFinite(memoria.percentual) ? memoria.percentual : null;
+    const ramDetail = memoria && Number.isFinite(memoria.usada_bytes) && Number.isFinite(memoria.total_bytes)
+      ? `${formatBytes(memoria.usada_bytes)} de ${formatBytes(memoria.total_bytes)}`
+      : '';
+    setMetricValue(elements.kpiRamBar, elements.kpiRam, elements.kpiRamDetail, ramPct, ramDetail || 'Detalhe indisponível');
+
+    const discoPct = disco && Number.isFinite(disco.percentual) ? disco.percentual : null;
+    const discoDetail = disco && Number.isFinite(disco.usado_bytes) && Number.isFinite(disco.total_bytes)
+      ? `${formatBytes(disco.usado_bytes)} de ${formatBytes(disco.total_bytes)}`
+      : '';
+    setMetricValue(elements.kpiDiscoBar, elements.kpiDisco, elements.kpiDiscoDetail, discoPct, discoDetail || 'Detalhe indisponível');
+
+    setMetricsSource(data ? data.fonte : null, data ? data.motivo : null);
+
+    if (elements.metricsUpdated) {
+      const coletado = data && data.coletado_em ? new Date(data.coletado_em) : null;
+      const hora = coletado && !Number.isNaN(coletado.getTime())
+        ? coletado.toLocaleTimeString('pt-BR')
+        : new Date().toLocaleTimeString('pt-BR');
+      elements.metricsUpdated.textContent = `Atualizado às ${hora}.`;
+    }
+  }
+
+  function pararPollMetricas() {
+    if (metricsPollTimer) {
+      clearInterval(metricsPollTimer);
+      metricsPollTimer = null;
+    }
+  }
+
+  async function carregarMetricas() {
+    if (metricsInFlight || activePageTab !== 'tab-desempenho') return;
+    metricsInFlight = true;
+    try {
+      const data = await api('/api/v1/metrics');
+      if (activePageTab !== 'tab-desempenho') return;
+      if (data && data.fonte === 'indisponivel') {
+        renderMetricsUnavailable(data.motivo, 'Coleta indisponível no servidor.');
+        return;
+      }
+      renderMetricsData(data);
+    } catch (err) {
+      if (err && err.status === 403) {
+        pararPollMetricas();
+        renderMetricsUnavailable('Acesso restrito.', 'Acesso restrito às métricas.');
+        setMetricsSource('indisponivel', 'Acesso restrito.');
+        return;
+      }
+      if (activePageTab !== 'tab-desempenho') return;
+      if (elements.metricsUpdated) {
+        elements.metricsUpdated.textContent = 'Não foi possível atualizar as métricas agora.';
+      }
+    } finally {
+      metricsInFlight = false;
+    }
+  }
+
+  window.addEventListener('pagehide', pararPollMetricas);
+  window.carregarMetricas = carregarMetricas;
+  window.pararPollMetricas = pararPollMetricas;
+
+  // ============================================================================
   // ATUALIZAÇÃO DA NAVEGAÇÃO DE ABAS
   // ============================================================================
 
@@ -3040,6 +3234,10 @@
     elements.pageContents.forEach(content => {
       content.classList.toggle('active', content.id === targetTabId);
     });
+
+    if (targetTabId !== 'tab-desempenho') {
+      pararPollMetricas();
+    }
 
     // Mostra/esconde aba de usuários baseada no role
     if (elements.tabUsuariosBtn) {
@@ -3059,6 +3257,11 @@
       loadLogStats();
       loadLogOrigens();
       connectLogStream();
+    } else if (targetTabId === 'tab-desempenho') {
+      carregarMetricas();
+      if (!metricsPollTimer) {
+        metricsPollTimer = setInterval(carregarMetricas, 5000);
+      }
     } else if (targetTabId === 'tab-usuarios') {
       loadMyPermissions().then(() => {
         if (myPermissions.isAdmin) {
@@ -3080,9 +3283,14 @@
   if (tabsContainer) {
     tabsContainer.addEventListener('click', (e) => {
       const btn = e.target.closest('.page-tab');
-      if (btn && btn.dataset.pageTab !== 'tab-logs' && logEventSource) {
+      if (!btn) return;
+      const target = btn.dataset.pageTab;
+      if (target !== 'tab-logs' && logEventSource) {
         logEventSource.close();
         logEventSource = null;
+      }
+      if (target !== 'tab-desempenho') {
+        pararPollMetricas();
       }
     });
   }

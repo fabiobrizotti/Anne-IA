@@ -80,6 +80,31 @@ http {
         keepalive 16;
     }
 
+    # UIs em subdomínio próprio (cada host fala somente com o seu serviço)
+    upstream litellm_backend {
+        zone litellm_backend 64k;
+        server litellm:${LITELLM_CONTAINER_PORT} resolve;
+        keepalive 16;
+    }
+
+    upstream langfuse_backend {
+        zone langfuse_backend 64k;
+        server langfuse-web:${LANGFUSE_CONTAINER_PORT} resolve;
+        keepalive 16;
+    }
+
+    upstream minio_console_backend {
+        zone minio_console_backend 64k;
+        server minio:9001 resolve;
+        keepalive 16;
+    }
+
+    upstream evolution_backend {
+        zone evolution_backend 64k;
+        server evolution-api:8080 resolve;
+        keepalive 16;
+    }
+
     # Default server — bloqueia hosts desconhecidos (444 = conexão fechada sem resposta)
     server {
         listen 8080 default_server;
@@ -195,5 +220,52 @@ http {
             include /tmp/nginx/snippets/proxy-params.conf;
             proxy_pass http://dashboard_backend;
         }
+    }
+
+    # ========================================================================
+    # UIs EM SUBDOMÍNIO — um host, um serviço, raiz completa preservada.
+    # Sem limit_req: SPAs disparam assets/API em paralelo (ver /n8n/ acima).
+    # Upgrade/Connection vêm somente de proxy-params.conf ($connection_upgrade).
+    # ========================================================================
+    server {
+        listen ${NGINX_CONTAINER_PORT};
+        server_name litellm.${DNS_SUFFIX};
+        absolute_redirect off;
+        include /tmp/nginx/snippets/security-headers.conf;
+        limit_conn perip 30;
+        include /tmp/nginx/snippets/proxy-params.conf;
+        location = / { return 302 /ui/; }
+        location / { proxy_pass http://litellm_backend; }
+    }
+
+    server {
+        listen ${NGINX_CONTAINER_PORT};
+        server_name langfuse.${DNS_SUFFIX};
+        absolute_redirect off;
+        include /tmp/nginx/snippets/security-headers.conf;
+        limit_conn perip 30;
+        include /tmp/nginx/snippets/proxy-params.conf;
+        location / { proxy_pass http://langfuse_backend; }
+    }
+
+    server {
+        listen ${NGINX_CONTAINER_PORT};
+        server_name minio.${DNS_SUFFIX};
+        absolute_redirect off;
+        include /tmp/nginx/snippets/security-headers.conf;
+        limit_conn perip 30;
+        include /tmp/nginx/snippets/proxy-params.conf;
+        location / { proxy_pass http://minio_console_backend; }
+    }
+
+    server {
+        listen ${NGINX_CONTAINER_PORT};
+        server_name evolution.${DNS_SUFFIX};
+        absolute_redirect off;
+        include /tmp/nginx/snippets/security-headers.conf;
+        limit_conn perip 30;
+        include /tmp/nginx/snippets/proxy-params.conf;
+        location = / { return 302 /manager/; }
+        location / { proxy_pass http://evolution_backend; }
     }
 }

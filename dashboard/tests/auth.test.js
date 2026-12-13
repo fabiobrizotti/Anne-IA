@@ -17,6 +17,8 @@
 const { describe, it, beforeEach } = require('node:test');
 const assert = require('node:assert/strict');
 const crypto = require('node:crypto');
+const fs = require('node:fs');
+const path = require('node:path');
 
 const auth = require('../src/auth');
 
@@ -123,6 +125,48 @@ describe('2. Cifra Autenticada AES-256-GCM para PII (LGPD Art. 46)', () => {
       () => auth.encryptCpf(plainCpf, Buffer.alloc(16)),
       /Chave de criptografia inválida/i
     );
+  });
+
+  it('deve exigir CPF_ENC_KEY dedicada, sem fallback de senha ou string fixa', () => {
+    const anterior = { ...process.env };
+    try {
+      delete process.env.CPF_ENC_KEY;
+      delete process.env.AUTH_SECRET_KEY;
+      delete process.env.DASHBOARD_PASSWORD;
+      assert.throws(() => auth.encryptCpf('12345678901'), /Chave de criptografia inválida|CPF_ENC_KEY/i);
+    } finally {
+      process.env = anterior;
+    }
+  });
+
+  it('deve exigir CPF_HMAC_KEY dedicada, sem fallback de senha ou string fixa', () => {
+    const anterior = { ...process.env };
+    try {
+      delete process.env.CPF_HMAC_KEY;
+      assert.throws(() => auth.hashCpf('12345678901'), /Chave HMAC|CPF_HMAC_KEY/i);
+    } finally {
+      process.env = anterior;
+    }
+  });
+
+  it('encryptCpf deve rejeitar chave de ambiente CPF_ENC_KEY com 16 bytes', () => {
+    const anterior = { ...process.env };
+    try {
+      process.env.CPF_ENC_KEY = Buffer.alloc(16).toString('base64');
+      assert.throws(() => auth.encryptCpf('12345678901'), /Chave de criptografia inválida|CPF_ENC_KEY/i);
+    } finally {
+      process.env = anterior;
+    }
+  });
+
+  it('hashCpf deve rejeitar chave de ambiente CPF_HMAC_KEY com 16 bytes', () => {
+    const anterior = { ...process.env };
+    try {
+      process.env.CPF_HMAC_KEY = Buffer.alloc(16).toString('base64');
+      assert.throws(() => auth.hashCpf('12345678901'), /Chave HMAC|CPF_HMAC_KEY/i);
+    } finally {
+      process.env = anterior;
+    }
   });
 });
 
@@ -343,5 +387,28 @@ describe('7. Gestão de Sessão e Cookies de Segurança', () => {
     assert.match(joined, /Max-Age=0/);
     assert.match(joined, /sid=/);
     assert.match(joined, /__Host-sid=/);
+  });
+});
+
+describe('8. Fail-fast de Chaves LGPD no Cadastro (server.js)', () => {
+  const src = fs.readFileSync(path.join(__dirname, '..', 'src', 'server.js'), 'utf8');
+
+  it('register envolve auth.hashCpf/encryptCpf em try/catch que responde 503', () => {
+    const i = src.indexOf("app.post('/api/v1/auth/register'");
+    assert.ok(i > 0, 'rota POST /api/v1/auth/register deve existir');
+
+    const k = src.indexOf('auth.hashCpf(', i);
+    assert.ok(k > i, 'register deve gerar o blind index do CPF');
+    assert.match(src.slice(i, k), /try\s*\{/, 'hashCpf deve estar dentro de um try aberto antes dela');
+
+    const j = src.indexOf('auth.encryptCpf(', k);
+    assert.ok(j > k, 'register deve cifrar o CPF');
+
+    const depois = src.slice(j, j + 700);
+    assert.match(
+      depois,
+      /\}\s*catch\s*\([^)]*\)\s*\{[\s\S]*?status\(503\)[\s\S]*?Contate o administrador\./,
+      'catch deve fechar as chamadas de criptografia e responder 503 com mensagem segura'
+    );
   });
 });

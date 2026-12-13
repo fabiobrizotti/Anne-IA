@@ -10,6 +10,9 @@ const { criarSyncModelos } = require('./modelos-sync');
 const { criarAdapterLiteLLM } = require('./modelos-sync-litellm');
 const { criarAdapterLangfuse } = require('./modelos-sync-langfuse');
 const { slugModelo } = require('./modelos-sync-mapping');
+const { obterOuCriarCodigo, guardarCodigo, limparCodigo } = require('./pairing-cache');
+const { isAdmin, requireAdmin } = require('./guards');
+const { coletarMetricas, criarCacheMetricas } = require('./metrics');
 
 const app = express();
 const port = parseInt(process.env.PORT || '3000', 10);
@@ -203,6 +206,8 @@ async function resolveSessionUser(req) {
 const authEnabled = process.env.DASHBOARD_AUTH_ENABLED === 'true';
 const authUser = process.env.DASHBOARD_USERNAME || 'admin';
 const authPass = process.env.DASHBOARD_PASSWORD || '';
+// Allowlist de rotas que podem usar Basic Auth: apenas a leitura/escrita de logs.
+const BASIC_AUTH_ALLOWLIST = ['/api/v1/logs'];
 
 function verifyBasicAuth(req) {
   if (!authEnabled || !authPass) return false;
@@ -267,8 +272,35 @@ app.use('/api/v1', async (req, res, next) => {
     return next();
   }
 
-  if (verifyBasicAuth(req)) {
-    req.user = { id: 'basic', role: 'admin', nome: 'Admin' };
+  const ip = req.ip || req.socket.remoteAddress || '';
+  const basicIdentifier = `basic:${authUser}`;
+  let basicValid = false;
+
+  if (authEnabled && authPass && String(req.headers.authorization || '').startsWith('Basic ')) {
+    const bfCheck = auth.checkBruteForce(ip, basicIdentifier);
+    if (bfCheck.blocked) {
+      return res.status(429).json({ success: false, error: bfCheck.error });
+    }
+    basicValid = verifyBasicAuth(req);
+    if (basicValid) {
+      auth.resetBruteForce(ip, basicIdentifier);
+    } else {
+      auth.recordBruteForceFailure(ip, basicIdentifier);
+    }
+  }
+
+  if (basicValid) {
+    const isLogsRoute = BASIC_AUTH_ALLOWLIST.some((prefix) => fullPath.startsWith(prefix));
+    const basicAllowedHere = isLogsRoute;
+
+    if (!basicAllowedHere) {
+      // Basic Auth válido fora da allowlist não recebe privilégio algum.
+      return res.status(403).json({ success: false, error: 'Autenticação Basic não habilitada para esta rota.' });
+    }
+
+    if (isLogsRoute) {
+      req.user = { id: 'servico-basic', role: 'servico', nome: 'Integração' };
+    }
     return next();
   }
 
@@ -290,10 +322,6 @@ app.use('/api/v1', async (req, res, next) => {
 });
 
 // Helpers de Autorização RBAC / Isolamento Multi-Tenant
-function isAdmin(req) {
-  return Boolean(req.user && req.user.role === 'admin');
-}
-
 function canAccessInstance(req, targetId) {
   if (!req.user) return false;
   if (req.user.role === 'admin') return true;
@@ -549,7 +577,7 @@ app.post('/api/v1/auth/register', async (req, res) => {
   const user = await resolveSessionUser(req);
 
   const isMaster = user && (user.customer_code?.startsWith('ADM-') || user.email === masterEmail || user.nome?.includes(masterUsername));
-  if (!isMaster && !verifyBasicAuth(req)) {
+  if (!isMaster) {
     await auth.recordAudit(pool, {
       identificador: 'unknown',
       evento: 'REGISTER_DENIED_NOT_MASTER',
@@ -620,8 +648,18 @@ app.post('/api/v1/auth/register', async (req, res) => {
     }
   }
 
-  const cpfHash = auth.hashCpf(cleanCpf);
-  const cpfCifrado = auth.encryptCpf(cleanCpf);
+  let cpfHash;
+  let cpfCifrado;
+  try {
+    cpfHash = auth.hashCpf(cleanCpf);
+    cpfCifrado = auth.encryptCpf(cleanCpf);
+  } catch (err) {
+    console.error('[auth] Chaves LGPD ausentes no cadastro:', err.message);
+    logger.writeLog('error', 'auth', 'Cadastro recusado: chaves de criptografia LGPD não configuradas', {
+      ip: logger.maskIp(ip)
+    }).catch(() => {});
+    return res.status(503).json({ success: false, error: 'Chaves de criptografia LGPD não configuradas. Contate o administrador.' });
+  }
   let passwordHash;
   try {
     passwordHash = await auth.hashPassword(cleanPass);
@@ -654,7 +692,7 @@ app.post('/api/v1/auth/register', async (req, res) => {
       });
       return res.status(400).json({
         success: false,
-        error: 'Não foi possível concluir o cadastro com os dados informados. Verifique as informações ou acesse sua conta.'
+        error: 'Não foi possível concluir o cadastro com os dados informados. Confira as informações ou acesse sua conta.'
       });
     }
 
@@ -768,26 +806,10 @@ app.get('/api/v1/auth/me', async (req, res) => {
   if (user) {
     return res.json({ success: true, data: user });
   }
-  if (verifyBasicAuth(req)) {
-    return res.json({
-      success: true,
-      data: {
-        id: 'system-basic-auth',
-        nome: `Administrador (${authUser})`,
-        email: 'admin@anne-ia.local',
-        role: 'admin',
-        customer_code: 'SYS-ADMIN'
-      }
-    });
-  }
   res.status(401).json({ success: false, error: 'Não autenticado' });
 });
 
 // Helpers de Autorização RBAC / Isolamento Multi-Tenant
-function isAdmin(req) {
-  return Boolean(req.user && req.user.role === 'admin');
-}
-
 function canAccessInstance(req, targetId) {
   if (!req.user) return false;
   if (req.user.role === 'admin') return true;
@@ -1259,11 +1281,11 @@ app.post('/api/v1/logs/limpar', requirePermission('logs', 'delete'), async (req,
 // GET /api/v1/permissoes/matrix - Matriz de permissões efetivas do usuário
 app.get('/api/v1/permissoes/matrix', async (req, res) => {
   const user = await resolveSessionUser(req);
-  if (!user && !verifyBasicAuth(req)) {
+  if (!user) {
     return res.status(401).json({ success: false, error: 'Não autenticado' });
   }
 
-  const effectiveUser = user || { role: 'admin', id: 'basic' };
+  const effectiveUser = user;
 
   // Se admin, retorna todas as permissões possíveis
   if (effectiveUser.role === 'admin') {
@@ -1378,10 +1400,6 @@ app.delete('/api/v1/permissoes/:id', requirePermission('usuarios', 'delete'), as
 });
 
 // Helpers de Autorização RBAC / Isolamento Multi-Tenant
-function isAdmin(req) {
-  return Boolean(req.user && req.user.role === 'admin');
-}
-
 function canAccessInstance(req, targetId) {
   if (!req.user) return false;
   if (req.user.role === 'admin') return true;
@@ -1423,6 +1441,7 @@ async function loadPermissoesCache() {
 function canAccessResource(user, recurso, acao) {
   if (!user) return false;
   if (user.role === 'admin') return true;  // Admin tem acesso total (wildcard *)
+  if (user.role === 'servico') return recurso === 'logs' && (acao === 'read' || acao === 'create');
 
   // Se cache não carregado, tenta carregar (fallback para defaults conservadores)
   if (!permissoesCacheLoaded) {
@@ -1471,6 +1490,16 @@ function requirePermission(recurso, acao) {
     next();
   };
 }
+
+// Métricas da VPS: cache de 5s por processo com promise em voo compartilhada.
+// O guard admin-only vem antes do handler; o handler sempre responde 200.
+const cacheMetricas = criarCacheMetricas(coletarMetricas);
+
+app.get('/api/v1/metrics', requireAdmin, async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  const metricas = await cacheMetricas.obter();
+  res.status(200).json(metricas);
+});
 
 // Carrega permissões na inicialização
 loadPermissoesCache().catch(() => {});
@@ -1721,60 +1750,116 @@ app.all('/api/v1/instances/:id/connect', async (req, res) => {
     const number = req.body?.number || req.query?.number;
 
     let cleanNumber = null;
-    let endpoint = `/instance/connect/${encodeURIComponent(id)}`;
+    const endpoint = `/instance/connect/${encodeURIComponent(id)}`;
 
     if (number) {
       cleanNumber = normalizePhoneNumber(number);
       if (!cleanNumber || cleanNumber.length < 10) {
         return res.status(400).json({ success: false, error: 'Número de telefone inválido. Informe com DDD e país.' });
       }
-      endpoint += `?number=${cleanNumber}`;
     }
 
-    let evoRes = await evolutionFetch(endpoint);
+    let dados;
 
-    if (!evoRes.ok) {
-      const msg = extractEvoError(evoRes.data, 'Falha ao solicitar conexão ao WhatsApp');
-      const isAlreadyConnected = msg.toLowerCase().includes('already connected') || msg.toLowerCase().includes('conectada');
-      return res.status(evoRes.status).json({
-        success: false,
-        error: isAlreadyConnected ? 'Instância já está conectada ao WhatsApp.' : msg
-      });
-    }
-
-    let base64 = evoRes.data?.base64 || evoRes.data?.qrcode?.base64 || null;
-    let code = evoRes.data?.code || evoRes.data?.qrcode?.code || null;
-    let pairingCode = evoRes.data?.pairingCode || null;
-
-    // O Baileys publica o QR/código de pareamento de forma assíncrona: a primeira
-    // resposta pode vir vazia. Faz até 4 consultas (1,2s) à Evolution, que devolve
-    // o QR em cache quando a instância já está "connecting" (sem abrir novo socket).
-    const wantsPairing = Boolean(cleanNumber);
-    for (let attempt = 1; attempt <= 4; attempt++) {
-      if ((wantsPairing && pairingCode) || (!wantsPairing && (base64 || code))) break;
-      await new Promise((resolve) => setTimeout(resolve, 1200));
-
-      const pollRes = await evolutionFetch(endpoint);
-      if (!pollRes.ok) continue;
-      evoRes = pollRes;
-      pairingCode = pollRes.data?.pairingCode || pairingCode;
-      base64 = pollRes.data?.base64 || pollRes.data?.qrcode?.base64 || base64;
-      code = pollRes.data?.code || pollRes.data?.qrcode?.code || code;
-    }
-
-    res.json({
-      success: true,
-      data: {
-        pairingCode,
-        base64,
-        code,
-        count: evoRes.data?.count || 1
+    if (cleanNumber) {
+      // Single-flight: a única chamada com o parâmetro number fica dentro de
+      // obterOuCriarCodigo; requisições paralelas compartilham a promessa e
+      // recebem o mesmo código até o TTL expirar.
+      let primeiraResposta = null;
+      let entrada;
+      try {
+        entrada = await obterOuCriarCodigo(id, async () => {
+          const evoRes = await evolutionFetch(`${endpoint}?number=${cleanNumber}`);
+          primeiraResposta = evoRes;
+          if (!evoRes.ok) {
+            const erro = new Error(extractEvoError(evoRes.data, 'Falha ao solicitar conexão ao WhatsApp'));
+            erro.status = evoRes.status;
+            throw erro;
+          }
+          return evoRes.data?.pairingCode || null;
+        });
+      } catch (err) {
+        if (!err.status) throw err;
+        const msg = err.message;
+        const isAlreadyConnected = msg.toLowerCase().includes('already connected') || msg.toLowerCase().includes('conectada');
+        return res.status(err.status).json({
+          success: false,
+          error: isAlreadyConnected ? 'Instância já está conectada ao WhatsApp.' : msg
+        });
       }
-    });
+
+      if (entrada.code) {
+        dados = { pairingCode: entrada.code, expiresAt: entrada.expiresAt, validade_ms: entrada.validade_ms };
+      } else {
+        // Sem código na primeira resposta: repetir a chamada com number faria
+        // o Baileys gerar outro código. Espera pelo estado (até 4 consultas,
+        // 1,2 s entre elas) e faz uma única leitura sem number quando sai de
+        // "close".
+        let estado = 'close';
+        for (let attempt = 1; attempt <= 4; attempt += 1) {
+          await new Promise((resolve) => setTimeout(resolve, 1200));
+          const pollRes = await evolutionFetch(`/instance/connectionState/${encodeURIComponent(id)}`);
+          if (!pollRes.ok) continue;
+          estado = pollRes.data?.instance?.state || pollRes.data?.state || 'close';
+          if (estado !== 'close') break;
+        }
+
+        const leitura = estado !== 'close' ? await evolutionFetch(endpoint) : null;
+        const primeira = primeiraResposta?.data || {};
+        const finais = leitura?.ok ? leitura.data : {};
+        const pairingCode = finais.pairingCode || primeira.pairingCode || null;
+
+        if (pairingCode) {
+          const entradaFinal = guardarCodigo(id, pairingCode);
+          dados = { pairingCode, expiresAt: entradaFinal.expiresAt, validade_ms: entradaFinal.validade_ms };
+        } else {
+          dados = {
+            pairingCode: null,
+            base64: finais.base64 || finais.qrcode?.base64 || primeira.base64 || primeira.qrcode?.base64 || null,
+            code: finais.code || finais.qrcode?.code || primeira.code || primeira.qrcode?.code || null,
+            count: finais.count || primeira.count || 1
+          };
+        }
+      }
+    } else {
+      // QR (sem number): mantém o laço de consultas ao próprio /connect — o
+      // Baileys publica o QR de forma assíncrona e a Evolution devolve o QR em
+      // cache quando a instância já está "connecting" (sem abrir novo socket).
+      let evoRes = await evolutionFetch(endpoint);
+
+      if (!evoRes.ok) {
+        const msg = extractEvoError(evoRes.data, 'Falha ao solicitar conexão ao WhatsApp');
+        const isAlreadyConnected = msg.toLowerCase().includes('already connected') || msg.toLowerCase().includes('conectada');
+        return res.status(evoRes.status).json({
+          success: false,
+          error: isAlreadyConnected ? 'Instância já está conectada ao WhatsApp.' : msg
+        });
+      }
+
+      let base64 = evoRes.data?.base64 || evoRes.data?.qrcode?.base64 || null;
+      let code = evoRes.data?.code || evoRes.data?.qrcode?.code || null;
+      let pairingCode = evoRes.data?.pairingCode || null;
+
+      for (let attempt = 1; attempt <= 4; attempt += 1) {
+        if (base64 || code) break;
+        await new Promise((resolve) => setTimeout(resolve, 1200));
+
+        const pollRes = await evolutionFetch(endpoint);
+        if (!pollRes.ok) continue;
+        evoRes = pollRes;
+        pairingCode = evoRes.data?.pairingCode || pairingCode;
+        base64 = evoRes.data?.base64 || evoRes.data?.qrcode?.base64 || base64;
+        code = evoRes.data?.code || evoRes.data?.qrcode?.code || code;
+      }
+
+      dados = { pairingCode, base64, code, count: evoRes.data?.count || 1 };
+    }
+
+    res.json({ success: true, data: dados });
     logger.writeLog('info', 'instances', `Conexão solicitada: ${id}`, {
       instancia: id,
-      modo: pairingCode ? 'pairing_code' : 'qrcode',
-      tem_qrcode: Boolean(base64)
+      modo: dados.pairingCode ? 'pairing_code' : 'qrcode',
+      tem_qrcode: Boolean(dados.base64)
     }, id).catch(() => {});
   } catch (err) {
     console.error('[api] Erro ao conectar instância:', err);
@@ -1792,6 +1877,7 @@ app.get('/api/v1/instances/:id/status', async (req, res) => {
     const evoRes = await evolutionFetch(`/instance/connectionState/${encodeURIComponent(id)}`);
 
     const state = evoRes.data?.instance?.state || evoRes.data?.state || 'close';
+    if (state === 'open') limparCodigo(id);
     res.set('Cache-Control', 'no-store');
     res.json({ success: true, state });
   } catch (err) {
@@ -2005,6 +2091,7 @@ app.post('/api/v1/instances/:id/restart', async (req, res) => {
       method: 'POST'
     });
 
+    if (evoRes.ok) limparCodigo(id);
     res.json({ success: evoRes.ok, data: evoRes.data });
     logger.writeLog(evoRes.ok ? 'info' : 'warn', 'instances', `Reinício solicitado: ${id}`, {
       instancia: id,

@@ -33,6 +33,10 @@
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 7h16"/><path d="M4 12h16"/><path d="M4 17h16"/><line x1="12" y1="2" x2="12" y2="22"/></svg>
           Logs do Sistema
         </button>
+        <button class="page-tab" data-page-tab="tab-desempenho">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
+          Desempenho
+        </button>
         <button class="page-tab" data-page-tab="tab-usuarios" id="tab-usuarios-btn" style="display: none;">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
           Usuários e Permissões
@@ -558,7 +562,47 @@
     </main>
   </div>
 
-  <!-- ABA 5: Usuários e Permissões (Admin only) -->
+  <!-- ABA 5: Desempenho da VPS -->
+  <section id="tab-desempenho" class="page-content" aria-labelledby="desempenho-title">
+    <div class="tab-header">
+      <h2 id="desempenho-title">Desempenho da VPS</h2>
+      <p class="subtitle text-sm">Uso de CPU, memória e disco informado pelo servidor.</p>
+    </div>
+
+    <div class="metrics desempenho-metrics" aria-describedby="metrics-source">
+      <article class="card metric-card desempenho-card">
+        <div class="metric-header-row">
+          <label class="metric-label" for="kpi-cpu-bar">CPU</label>
+          <span id="kpi-cpu" class="metric-value">--</span>
+        </div>
+        <progress id="kpi-cpu-bar" class="desempenho-progress" max="100" value="0" aria-describedby="kpi-cpu-detail">0%</progress>
+        <span id="kpi-cpu-detail" class="metric-sublabel">Aguardando dados</span>
+      </article>
+
+      <article class="card metric-card desempenho-card">
+        <div class="metric-header-row">
+          <label class="metric-label" for="kpi-ram-bar">Memória RAM</label>
+          <span id="kpi-ram" class="metric-value">--</span>
+        </div>
+        <progress id="kpi-ram-bar" class="desempenho-progress" max="100" value="0" aria-describedby="kpi-ram-detail">0%</progress>
+        <span id="kpi-ram-detail" class="metric-sublabel">Aguardando dados</span>
+      </article>
+
+      <article class="card metric-card desempenho-card">
+        <div class="metric-header-row">
+          <label class="metric-label" for="kpi-disco-bar">Disco</label>
+          <span id="kpi-disco" class="metric-value">--</span>
+        </div>
+        <progress id="kpi-disco-bar" class="desempenho-progress" max="100" value="0" aria-describedby="kpi-disco-detail">0%</progress>
+        <span id="kpi-disco-detail" class="metric-sublabel">Aguardando dados</span>
+      </article>
+    </div>
+
+    <p id="metrics-updated" class="metric-sublabel desempenho-status" role="status" aria-live="polite">Aguardando coleta.</p>
+    <p id="metrics-source" class="metric-sublabel desempenho-source">Fonte: aguardando coleta.</p>
+  </section>
+
+  <!-- ABA 6: Usuários e Permissões (Admin only) -->
   <div id="tab-usuarios" class="page-content">
     <div class="tab-header">
       <h2>Gestão de Usuários e Permissões</h2>
@@ -853,6 +897,7 @@
               </button>
             </div>
             <small class="field-hint">Ex: 5515999999999 (se omitir 55, será adicionado automaticamente).</small>
+            <small class="field-hint">O código gerado é válido por cerca de 1 minuto.</small>
           </div>
 
           <div id="pairing-result-box" class="pairing-box hidden">
@@ -861,6 +906,7 @@
               <span id="pairing-code-display" class="pairing-code">--------</span>
               <button id="btn-copy-pairing" class="btn btn-sm btn-secondary">Copiar</button>
             </div>
+            <span id="pairing-expiry" class="pairing-expiry" role="status"></span>
             <ol class="pairing-steps">
               <li>Abra o WhatsApp no aparelho celular.</li>
               <li>Toque nos três pontos (ou Ajustes) e abra <strong>Aparelhos conectados</strong>.</li>
@@ -918,7 +964,7 @@
             <div class="setting-item">
               <div class="setting-info">
                 <strong>Rejeitar chamadas de voz e vídeo</strong>
-                <p>Desliga automaticamente qualquer ligação recebida no número da instância.</p>
+                <p>Encerra automaticamente as ligações recebidas no número da instância.</p>
               </div>
               <label class="switch">
                 <input type="checkbox" id="setting-rejectCall">
@@ -936,7 +982,7 @@
             <div class="setting-item">
               <div class="setting-info">
                 <strong>Ignorar mensagens de grupos</strong>
-                <p>Não processa mensagens enviadas em grupos, focando apenas em conversas privadas.</p>
+                <p>Ignora mensagens de grupos e processa só conversas privadas.</p>
               </div>
               <label class="switch">
                 <input type="checkbox" id="setting-groupsIgnore">
@@ -948,7 +994,7 @@
             <div class="setting-item">
               <div class="setting-info">
                 <strong>Manter sempre online</strong>
-                <p>Mantém o status online ativo mesmo sem interação recente.</p>
+                <p>Continua online mesmo sem interação recente.</p>
               </div>
               <label class="switch">
                 <input type="checkbox" id="setting-alwaysOnline">
@@ -960,7 +1006,7 @@
             <div class="setting-item">
               <div class="setting-info">
                 <strong>Recibo de leitura (tique azul)</strong>
-                <p>Marca as mensagens recebidas como lidas quando forem entregues à IA.</p>
+                <p>Marca como lidas as mensagens recebidas ao entregá-las à IA.</p>
               </div>
               <label class="switch">
                 <input type="checkbox" id="setting-readMessages">
@@ -972,7 +1018,7 @@
             <div class="setting-item">
               <div class="setting-info">
                 <strong>Ver status de contatos</strong>
-                <p>Visualiza automaticamente as atualizações de status publicadas pelos contatos.</p>
+                <p>Mostra automaticamente os status publicados pelos contatos.</p>
               </div>
               <label class="switch">
                 <input type="checkbox" id="setting-readStatus">
@@ -984,7 +1030,7 @@
             <div class="setting-item">
               <div class="setting-info">
                 <strong>Sincronizar histórico completo</strong>
-                <p>Transfere mensagens antigas do celular para a Evolution API na primeira conexão.</p>
+                <p>Na primeira conexão, envia as mensagens antigas do celular para a Evolution API.</p>
               </div>
               <label class="switch">
                 <input type="checkbox" id="setting-syncFullHistory">
